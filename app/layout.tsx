@@ -17,8 +17,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Personal Banking Portal",
-  description: "Hệ thống tổng hợp đề xuất thanh toán & tạo mã VietQR",
+  title: "Personal Hub — Không gian làm việc cá nhân",
+  description: "Hệ thống tổng hợp dữ liệu và tối ưu quy trình làm việc",
 };
 
 export default function RootLayout({

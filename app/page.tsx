@@ -1,28 +1,36 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
-  Avatar,
   Box,
-  Button,
-  Chip,
   Container,
   Grid,
+  Pagination,
   Paper,
   Skeleton,
-  Stack,
   Typography,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
-import TableChartRoundedIcon from "@mui/icons-material/TableChartRounded";
-import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import Navbar from "@/components/Navbar";
 import QrModal from "@/components/QrModal";
-import RequestTable from "@/components/RequestTable";
+import OverviewStats from "@/components/OverviewStats";
+import TableSearchBar from "@/components/TableSearchBar";
+import TableOverviewCard from "@/components/TableOverviewCard";
 import { BankingRequest, TableOverview } from "@/types/banking";
+
+const TABLES_PER_PAGE = 8;
+
+// Strip Vietnamese diacritics for accent-insensitive table search
+function normalizeText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
+}
 
 export default function HomePage() {
   const [tables, setTables] = useState<TableOverview[]>([]);
@@ -30,89 +38,94 @@ export default function HomePage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [selectedQr, setSelectedQr] = useState<BankingRequest | null>(null);
 
-  const fetchOverview = useCallback(async () => {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
+
+  const loadOverview = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await fetch("/api/sheets/overview?limit=5");
+      const res = await fetch("/api/sheets/overview?limit=3", { signal });
       const data = await res.json();
       if (data.status === "success") {
         setTables(data.tables || []);
       } else {
         setErrorMsg("Không thể tải dữ liệu từ Google Sheets. Vui lòng thử lại.");
       }
-    } catch {
-      setErrorMsg("Lỗi kết nối tới máy chủ. Vui lòng kiểm tra mạng.");
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        setErrorMsg("Lỗi kết nối tới máy chủ. Vui lòng kiểm tra mạng.");
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchOverview();
-  }, [fetchOverview]);
+    const controller = new AbortController();
+    void loadOverview(controller.signal);
+    return () => controller.abort();
+  }, [loadOverview]);
 
-  const totalRequests = tables.reduce(
-    (acc, t) => acc + t.summary.totalItems,
-    0
+  const filteredTables = useMemo(() => {
+    const normalizedQuery = normalizeText(searchQuery);
+    if (!normalizedQuery) return tables;
+    return tables.filter((table) =>
+      normalizeText(table.tableName).includes(normalizedQuery)
+    );
+  }, [tables, searchQuery]);
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredTables.length / TABLES_PER_PAGE)
   );
-  const totalChecked = tables.reduce(
-    (acc, t) => acc + t.summary.checkedCount,
-    0
+  const safePage = Math.min(page, totalPages);
+
+  const paginatedTables = useMemo(() => {
+    const startIndex = (safePage - 1) * TABLES_PER_PAGE;
+    return filteredTables.slice(startIndex, startIndex + TABLES_PER_PAGE);
+  }, [filteredTables, safePage]);
+
+  const { totalRequests, totalChecked, totalUnchecked } = useMemo(
+    () =>
+      tables.reduce(
+        (acc, t) => ({
+          totalRequests: acc.totalRequests + t.summary.totalItems,
+          totalChecked: acc.totalChecked + t.summary.checkedCount,
+          totalUnchecked: acc.totalUnchecked + t.summary.uncheckedCount,
+        }),
+        { totalRequests: 0, totalChecked: 0, totalUnchecked: 0 }
+      ),
+    [tables]
   );
-  const totalUnchecked = tables.reduce(
-    (acc, t) => acc + t.summary.uncheckedCount,
-    0
-  );
+
+  const handleSearchChange = (value: string) => {
+    setSearchQuery(value);
+    setPage(1);
+  };
 
   return (
     <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
-      <Navbar onRefresh={fetchOverview} refreshing={loading} />
+      <Navbar onRefresh={() => void loadOverview()} refreshing={loading} />
 
       <Container maxWidth="lg" sx={{ py: 4 }}>
-        {/* Thẻ thống kê tổng quan dùng MUI Grid v9 (size={{ ... }}) */}
         {!loading && tables.length > 0 && (
-          <Grid container spacing={2} sx={{ mb: 3.5 }}>
-            <Grid size={{ xs: 12, sm: 4 }}>
-              <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-                <Typography variant="caption" color="text.secondary">
-                  Tổng đề xuất ({tables.length} bảng)
-                </Typography>
-                <Typography variant="h5" sx={{ fontWeight: 700, mt: 0.5 }}>
-                  {totalRequests}
-                </Typography>
-              </Paper>
-            </Grid>
-            <Grid size={{ xs: 12, sm: 4 }}>
-              <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-                <Typography variant="caption" color="text.secondary">
-                  Chưa thanh toán / Chưa check
-                </Typography>
-                <Typography
-                  variant="h5"
-                  color="warning.main"
-                  sx={{ fontWeight: 700, mt: 0.5 }}
-                >
-                  {totalUnchecked}
-                </Typography>
-              </Paper>
-            </Grid>
-            <Grid size={{ xs: 12, sm: 4 }}>
-              <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
-                <Typography variant="caption" color="text.secondary">
-                  Đã hoàn tất / Đã check
-                </Typography>
-                <Typography
-                  variant="h5"
-                  color="success.main"
-                  sx={{ fontWeight: 700, mt: 0.5 }}
-                >
-                  {totalChecked}
-                </Typography>
-              </Paper>
-            </Grid>
-          </Grid>
+          <OverviewStats
+            tableCount={tables.length}
+            totalRequests={totalRequests}
+            totalUnchecked={totalUnchecked}
+            totalChecked={totalChecked}
+          />
         )}
+
+        <TableSearchBar
+          displayedCount={paginatedTables.length}
+          totalFilteredCount={filteredTables.length}
+          searchQuery={searchQuery}
+          onSearchChange={handleSearchChange}
+        />
 
         {errorMsg && (
           <Alert severity="error" sx={{ mb: 3 }}>
@@ -121,106 +134,84 @@ export default function HomePage() {
         )}
 
         {loading && tables.length === 0 ? (
-          <Stack spacing={3}>
-            {[1, 2].map((item) => (
-              <Paper key={item} variant="outlined" sx={{ p: 3 }}>
-                <Skeleton variant="text" width={220} height={32} />
-                <Skeleton
-                  variant="rectangular"
-                  height={180}
-                  sx={{ mt: 2, borderRadius: 2 }}
-                />
-              </Paper>
+          <Grid container spacing={2.5}>
+            {Array.from({ length: TABLES_PER_PAGE }).map((_, idx) => (
+              <Grid key={idx} size={{ xs: 12, sm: 6, md: 4, lg: 3 }}>
+                <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>
+                  <Skeleton variant="text" width="60%" height={28} />
+                  <Skeleton
+                    variant="rectangular"
+                    height={110}
+                    sx={{ mt: 1.5, borderRadius: 2 }}
+                  />
+                  <Skeleton
+                    variant="rectangular"
+                    height={34}
+                    sx={{ mt: 2, borderRadius: 1.5 }}
+                  />
+                </Paper>
+              </Grid>
             ))}
-          </Stack>
+          </Grid>
+        ) : paginatedTables.length === 0 ? (
+          <Paper
+            variant="outlined"
+            sx={{ p: 6, textAlign: "center", borderRadius: 3 }}
+          >
+            <Typography variant="body2" color="text.secondary">
+              {searchQuery
+                ? `Không tìm thấy bảng nào khớp với "${searchQuery}".`
+                : "Chưa có bảng dữ liệu nào trên Google Sheets."}
+            </Typography>
+          </Paper>
         ) : (
-          <Stack spacing={3.5}>
-            {tables.map((table) => (
-              <Paper
-                key={table.tableName}
-                variant="outlined"
-                sx={{ overflow: "hidden", borderRadius: 3 }}
-              >
-                <Box
-                  sx={{
-                    px: 2.5,
-                    py: 2,
-                    bgcolor: "#f8fafc",
-                    borderBottom: "1px solid",
-                    borderColor: "divider",
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 2,
-                  }}
+          <>
+            <Grid container spacing={2.5}>
+              {paginatedTables.map((table) => (
+                <Grid
+                  key={table.tableName}
+                  size={{ xs: 12, sm: 6, md: 4, lg: 3 }}
                 >
-                  <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-                    <Avatar
-                      variant="rounded"
-                      sx={{
-                        bgcolor: (theme) =>
-                          alpha(theme.palette.primary.main, 0.12),
-                        color: "primary.main",
-                        width: 40,
-                        height: 40,
-                      }}
-                    >
-                      <TableChartRoundedIcon />
-                    </Avatar>
-                    <Box>
-                      <Typography
-                        variant="h6"
-                        sx={{ fontWeight: 700, lineHeight: 1.2 }}
-                      >
-                        {table.tableName}
-                      </Typography>
-                      <Stack
-                        direction="row"
-                        spacing={1}
-                        useFlexGap
-                        sx={{ mt: 0.75, flexWrap: "wrap" }}
-                      >
-                        <Chip
-                          label={`Tổng: ${table.summary.totalItems}`}
-                          size="small"
-                          variant="outlined"
-                        />
-                        <Chip
-                          label={`Đã check: ${table.summary.checkedCount}`}
-                          size="small"
-                          color="success"
-                          variant="outlined"
-                        />
-                        <Chip
-                          label={`Chưa check: ${table.summary.uncheckedCount}`}
-                          size="small"
-                          color="warning"
-                          variant="outlined"
-                        />
-                      </Stack>
-                    </Box>
-                  </Stack>
+                  <TableOverviewCard
+                    table={table}
+                    onOpenQr={setSelectedQr}
+                  />
+                </Grid>
+              ))}
+            </Grid>
 
-                  <Button
-                    component={Link}
-                    href={`/table/${encodeURIComponent(table.tableName)}`}
-                    variant="outlined"
-                    size="small"
-                    endIcon={<ArrowForwardRoundedIcon />}
-                  >
-                    Xem chi tiết & Lọc
-                  </Button>
-                </Box>
+            {totalPages > 1 && (
+              <Paper
+                variant="outlined"
+                sx={{
+                  mt: 3,
+                  px: 2.5,
+                  py: 1.75,
+                  borderRadius: 3,
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 2,
+                }}
+              >
+                <Typography variant="caption" color="text.secondary">
+                  Trang <strong>{safePage}</strong> /{" "}
+                  <strong>{totalPages}</strong> (Tổng{" "}
+                  <strong>{filteredTables.length}</strong> bảng)
+                </Typography>
 
-                <RequestTable
-                  requests={table.requests}
-                  onOpenQr={setSelectedQr}
-                  emptyText="Chưa có đề xuất nào trong bảng này."
+                <Pagination
+                  count={totalPages}
+                  page={safePage}
+                  onChange={(_, value) => setPage(value)}
+                  color="primary"
+                  shape="rounded"
+                  size="small"
                 />
               </Paper>
-            ))}
-          </Stack>
+            )}
+          </>
         )}
       </Container>
 
