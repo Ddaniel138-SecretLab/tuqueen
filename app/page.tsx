@@ -5,14 +5,17 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
+  Button,
   Container,
   Grid,
   Pagination,
   Paper,
   Skeleton,
+  Stack,
   Typography,
 } from "@mui/material";
-import Navbar from "@/components/Navbar";
+import { alpha, useTheme } from "@mui/material/styles";
+import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import QrModal from "@/components/QrModal";
 import OverviewStats from "@/components/OverviewStats";
 import TableSearchBar from "@/components/TableSearchBar";
@@ -33,13 +36,14 @@ function normalizeText(value: string): string {
 }
 
 export default function HomePage() {
+  const theme = useTheme();
   const [tables, setTables] = useState<TableOverview[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string>("");
   const [selectedQr, setSelectedQr] = useState<BankingRequest | null>(null);
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [page, setPage] = useState<number>(1);
 
   const loadOverview = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -72,7 +76,7 @@ export default function HomePage() {
   const filteredTables = useMemo(() => {
     const normalizedQuery = normalizeText(searchQuery);
     if (!normalizedQuery) return tables;
-    return tables.filter((table) =>
+    return tables.filter((table: TableOverview) =>
       normalizeText(table.tableName).includes(normalizedQuery)
     );
   }, [tables, searchQuery]);
@@ -91,7 +95,7 @@ export default function HomePage() {
   const { totalRequests, totalChecked, totalUnchecked } = useMemo(
     () =>
       tables.reduce(
-        (acc, t) => ({
+        (acc, t: TableOverview) => ({
           totalRequests: acc.totalRequests + t.summary.totalItems,
           totalChecked: acc.totalChecked + t.summary.checkedCount,
           totalUnchecked: acc.totalUnchecked + t.summary.uncheckedCount,
@@ -107,115 +111,161 @@ export default function HomePage() {
   };
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
-      <Navbar onRefresh={() => void loadOverview()} refreshing={loading} />
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      <Stack
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1.5}
+        sx={{ 
+          mb: 3,
+          justifyContent: "space-between",
+          alignItems: { xs: "flex-start", sm: "center" },
+        }}
+      >
+        <Box>
+          <Typography variant="h5" sx={{ fontWeight: 700 }}>
+            Tổng quan Đề xuất Thanh toán
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Danh sách các bảng thanh toán đồng bộ từ Google Sheets
+          </Typography>
+        </Box>
 
-      <Container maxWidth="lg" sx={{ py: 4 }}>
-        {!loading && tables.length > 0 && (
-          <OverviewStats
-            tableCount={tables.length}
-            totalRequests={totalRequests}
-            totalUnchecked={totalUnchecked}
-            totalChecked={totalChecked}
-          />
-        )}
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={() => void loadOverview()}
+          disabled={loading}
+          startIcon={
+            <RefreshRoundedIcon
+              sx={{
+                animation: loading ? "spin 0.9s linear infinite" : "none",
+                "@keyframes spin": {
+                  "0%": { transform: "rotate(0deg)" },
+                  "100%": { transform: "rotate(360deg)" },
+                },
+              }}
+            />
+          }
+          sx={{
+            borderRadius: 2,
+            px: 1.75,
+            borderColor: "divider",
+            color: "text.primary",
+            bgcolor: "background.paper",
+            "&:hover": {
+              borderColor: "primary.main",
+              bgcolor: alpha(theme.palette.primary.main, 0.04),
+            },
+          }}
+        >
+          {loading ? "Đang làm mới..." : "Làm mới dữ liệu"}
+        </Button>
+      </Stack>
 
-        <TableSearchBar
-          displayedCount={paginatedTables.length}
-          totalFilteredCount={filteredTables.length}
-          searchQuery={searchQuery}
-          onSearchChange={handleSearchChange}
+      {!loading && tables.length > 0 && (
+        <OverviewStats
+          tableCount={tables.length}
+          totalRequests={totalRequests}
+          totalUnchecked={totalUnchecked}
+          totalChecked={totalChecked}
         />
+      )}
 
-        {errorMsg && (
-          <Alert severity="error" sx={{ mb: 3 }}>
-            {errorMsg}
-          </Alert>
-        )}
+      <TableSearchBar
+        displayedCount={paginatedTables.length}
+        totalFilteredCount={filteredTables.length}
+        searchQuery={searchQuery}
+        onSearchChange={handleSearchChange}
+      />
 
-        {loading && tables.length === 0 ? (
+      {errorMsg && (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          {errorMsg}
+        </Alert>
+      )}
+
+      {loading && tables.length === 0 ? (
+        <Grid container spacing={2.5}>
+          {Array.from({ length: TABLES_PER_PAGE }).map((_, idx: number) => (
+            <Grid key={idx} size={{ xs: 12, sm: 6, md: 4, lg: 3 }}>
+              <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>
+                <Skeleton variant="text" width="60%" height={28} />
+                <Skeleton
+                  variant="rectangular"
+                  height={110}
+                  sx={{ mt: 1.5, borderRadius: 2 }}
+                />
+                <Skeleton
+                  variant="rectangular"
+                  height={34}
+                  sx={{ mt: 2, borderRadius: 1.5 }}
+                />
+              </Paper>
+            </Grid>
+          ))}
+        </Grid>
+      ) : paginatedTables.length === 0 ? (
+        <Paper
+          variant="outlined"
+          sx={{ p: 6, textAlign: "center", borderRadius: 3 }}
+        >
+          <Typography variant="body2" color="text.secondary">
+            {searchQuery
+              ? `Không tìm thấy bảng nào khớp với "${searchQuery}".`
+              : "Chưa có bảng dữ liệu nào trên Google Sheets."}
+          </Typography>
+        </Paper>
+      ) : (
+        <>
           <Grid container spacing={2.5}>
-            {Array.from({ length: TABLES_PER_PAGE }).map((_, idx) => (
-              <Grid key={idx} size={{ xs: 12, sm: 6, md: 4, lg: 3 }}>
-                <Paper variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>
-                  <Skeleton variant="text" width="60%" height={28} />
-                  <Skeleton
-                    variant="rectangular"
-                    height={110}
-                    sx={{ mt: 1.5, borderRadius: 2 }}
-                  />
-                  <Skeleton
-                    variant="rectangular"
-                    height={34}
-                    sx={{ mt: 2, borderRadius: 1.5 }}
-                  />
-                </Paper>
+            {paginatedTables.map((table: TableOverview) => (
+              <Grid
+                key={table.tableName}
+                size={{ xs: 12, sm: 6, md: 4, lg: 3 }}
+              >
+                <TableOverviewCard
+                  table={table}
+                  onOpenQr={setSelectedQr}
+                />
               </Grid>
             ))}
           </Grid>
-        ) : paginatedTables.length === 0 ? (
-          <Paper
-            variant="outlined"
-            sx={{ p: 6, textAlign: "center", borderRadius: 3 }}
-          >
-            <Typography variant="body2" color="text.secondary">
-              {searchQuery
-                ? `Không tìm thấy bảng nào khớp với "${searchQuery}".`
-                : "Chưa có bảng dữ liệu nào trên Google Sheets."}
-            </Typography>
-          </Paper>
-        ) : (
-          <>
-            <Grid container spacing={2.5}>
-              {paginatedTables.map((table) => (
-                <Grid
-                  key={table.tableName}
-                  size={{ xs: 12, sm: 6, md: 4, lg: 3 }}
-                >
-                  <TableOverviewCard
-                    table={table}
-                    onOpenQr={setSelectedQr}
-                  />
-                </Grid>
-              ))}
-            </Grid>
 
-            {totalPages > 1 && (
-              <Paper
-                variant="outlined"
-                sx={{
-                  mt: 3,
-                  px: 2.5,
-                  py: 1.75,
-                  borderRadius: 3,
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 2,
-                }}
-              >
-                <Typography variant="caption" color="text.secondary">
-                  Trang <strong>{safePage}</strong> /{" "}
-                  <strong>{totalPages}</strong> (Tổng{" "}
-                  <strong>{filteredTables.length}</strong> bảng)
-                </Typography>
+          {totalPages > 1 && (
+            <Paper
+              variant="outlined"
+              sx={{
+                mt: 3,
+                px: 2.5,
+                py: 1.75,
+                borderRadius: 3,
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 2,
+              }}
+            >
+              <Typography variant="caption" color="text.secondary">
+                Trang <strong>{safePage}</strong> /{" "}
+                <strong>{totalPages}</strong> (Tổng{" "}
+                <strong>{filteredTables.length}</strong> bảng)
+              </Typography>
 
-                <Pagination
-                  count={totalPages}
-                  page={safePage}
-                  onChange={(_, value) => setPage(value)}
-                  color="primary"
-                  shape="rounded"
-                  size="small"
-                />
-              </Paper>
-            )}
-          </>
-        )}
-      </Container>
+              <Pagination
+                count={totalPages}
+                page={safePage}
+                onChange={(_, value: number) => setPage(value)}
+                color="primary"
+                shape="rounded"
+                size="small"
+              />
+            </Paper>
+          )}
+        </>
+      )}
 
       <QrModal request={selectedQr} onClose={() => setSelectedQr(null)} />
-    </Box>
+    </Container>
   );
 }

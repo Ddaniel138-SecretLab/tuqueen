@@ -1,5 +1,8 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
+import { Box } from "@mui/material";
+import Navbar from "@/components/Navbar";
 import ThemeRegistry from "@/components/ThemeRegistry";
 
 const beVietnamPro = Be_Vietnam_Pro({
@@ -32,7 +35,14 @@ export default function RootLayout({
       className={`${beVietnamPro.variable} ${jetbrainsMono.variable}`}
     >
       <body>
-        <ThemeRegistry>{children}</ThemeRegistry>
+        <ThemeRegistry>
+          <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
+            <Suspense fallback={null}>
+              <Navbar />
+            </Suspense>
+            {children}
+          </Box>
+        </ThemeRegistry>
       </body>
     </html>
   );
