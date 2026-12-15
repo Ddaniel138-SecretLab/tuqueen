@@ -42,12 +42,12 @@ interface EmployeeHistoryDialogProps {
   submitting: boolean;
   fetchHistory: (
     employeeId: string,
-    query?: EmployeeHistoryQuery
+    query?: EmployeeHistoryQuery,
   ) => Promise<EmployeeHistoryResponse>;
   onRestore: (
     employeeId: string,
     auditLogId: string,
-    targetState: "before" | "after"
+    targetState: "before" | "after",
   ) => Promise<void>;
   onClose: () => void;
 }
@@ -67,14 +67,17 @@ export function EmployeeHistoryDialog({
 
   const [logs, setLogs] = useState<EmployeeAuditLog[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
-  const [confirmRestoreLog, setConfirmRestoreLog] = useState<EmployeeAuditLog | null>(null);
+  const [confirmRestoreLog, setConfirmRestoreLog] =
+    useState<EmployeeAuditLog | null>(null);
 
   const [searchInput, setSearchInput] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [dateFilter, setDateFilter] = useState<string>("");
   const [timeFrom, setTimeFrom] = useState<string>("");
   const [timeTo, setTimeTo] = useState<string>("");
-  const [actionFilter, setActionFilter] = useState<EmployeeAuditAction | "all">("all");
+  const [actionFilter, setActionFilter] = useState<EmployeeAuditAction | "all">(
+    "all",
+  );
   const [page, setPage] = useState<number>(1);
   const [limit, setLimit] = useState<number>(DEFAULT_LIMIT);
   const [pagination, setPagination] = useState<PaginationMeta>({
@@ -144,7 +147,11 @@ export function EmployeeHistoryDialog({
 
   const handleConfirmRestore = async () => {
     if (!confirmRestoreLog) return;
-    await onRestore(confirmRestoreLog.employeeId, confirmRestoreLog.id, "before");
+    await onRestore(
+      confirmRestoreLog.employeeId,
+      confirmRestoreLog.id,
+      "before",
+    );
     setConfirmRestoreLog(null);
     await loadLogs();
   };
@@ -191,6 +198,7 @@ export function EmployeeHistoryDialog({
         }}
       >
         <DialogTitle
+          component="div"
           sx={{
             px: { xs: 2, sm: 3 },
             py: 2,
@@ -221,7 +229,12 @@ export function EmployeeHistoryDialog({
             </Box>
 
             <Box sx={{ minWidth: 0 }}>
-              <Typography variant="subtitle1" sx={{ fontWeight: 700, lineHeight: 1.3 }} noWrap>
+              <Typography
+                variant="subtitle1"
+                component="h2"
+                sx={{ fontWeight: 700, lineHeight: 1.3 }}
+                noWrap
+              >
                 {targetEmployee
                   ? `${targetEmployee.employeeCode} — ${targetEmployee.fullName}`
                   : "Lịch sử sao lưu & Khôi phục"}
@@ -248,9 +261,10 @@ export function EmployeeHistoryDialog({
           }}
         >
           <Alert severity="info" sx={{ mb: 2, borderRadius: 2.5 }}>
-            Mọi thao tác sửa, xóa mềm hoặc import Excel đều lưu lại bản chụp nguyên trạng trước đó.
-            Nhấn <strong>Hoàn tác về trước thay đổi này</strong> để khôi phục chính xác ngày gia
-            nhập, lương cơ bản, chức vụ và trạng thái làm việc.
+            Mọi thao tác sửa, xóa mềm hoặc import Excel đều lưu lại bản chụp
+            nguyên trạng trước đó. Nhấn{" "}
+            <strong>Hoàn tác về trước thay đổi này</strong> để khôi phục chính
+            xác ngày gia nhập, lương cơ bản, chức vụ và trạng thái làm việc.
           </Alert>
 
           <EmployeeHistoryFilterBar
@@ -361,7 +375,12 @@ export function EmployeeHistoryDialog({
             </Stack>
 
             {pagination.totalItems > 0 && (
-              <Box sx={{ display: "flex", justifyContent: { xs: "center", sm: "flex-start" } }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  justifyContent: { xs: "center", sm: "flex-start" },
+                }}
+              >
                 <Pagination
                   size="small"
                   color="primary"
