@@ -257,6 +257,7 @@ export function mapSnapshotRow(row: unknown): PayrollMonthlySnapshot {
             ? String(r.seniority_payout_date)
             : fallbackDates.seniorityPayoutDate,
         isLocked: Boolean(r.is_locked),
+        isSkipped: Boolean(r.is_skipped),
         note: r.note ? String(r.note) : null,
         createdAt: r.created_at ? String(r.created_at) : undefined,
         updatedAt: r.updated_at ? String(r.updated_at) : undefined,

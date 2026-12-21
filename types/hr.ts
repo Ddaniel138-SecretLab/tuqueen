@@ -317,6 +317,7 @@ export interface PayrollMonthlySnapshot {
   seniorityCutoffDate: string; // YYYY-MM-DD
   seniorityPayoutDate: string; // YYYY-MM-DD
   isLocked: boolean;
+  isSkipped?: boolean;
   note: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -395,6 +396,10 @@ export interface PayrollHistoryResponse {
   payouts: MonthlyPayrollPayoutRecord[];
   auditLogs: PayrollRuleAuditLog[];
   backups?: PayrollBackupRecord[];
+  previousMonthAlert?: {
+    month: string;
+    status: "NOT_CREATED" | "OPEN";
+  } | null;
 }
 
 export interface ExcelPayoutImportRow {

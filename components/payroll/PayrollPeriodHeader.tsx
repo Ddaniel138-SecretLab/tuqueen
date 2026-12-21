@@ -19,6 +19,7 @@ import CalculateRoundedIcon from "@mui/icons-material/CalculateRounded";
 import SyncRoundedIcon from "@mui/icons-material/SyncRounded";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import LockOpenRoundedIcon from "@mui/icons-material/LockOpenRounded";
+import DoNotDisturbOnOutlinedIcon from "@mui/icons-material/DoNotDisturbOnOutlined";
 import {
   formatIsoDateVi,
   formatYearMonthLabel,
@@ -37,6 +38,7 @@ interface PayrollPeriodHeaderProps {
   onChangeMonth: (nextMonth: string) => void;
   onGenerateMonth: (syncCurrentRules: boolean) => Promise<void>;
   onToggleLockSnapshot: (lock: boolean) => Promise<void>;
+  onToggleSkipMonth: (skip: boolean) => Promise<void>;
 }
 
 export function PayrollPeriodHeader({
@@ -48,12 +50,17 @@ export function PayrollPeriodHeader({
   onChangeMonth,
   onGenerateMonth,
   onToggleLockSnapshot,
+  onToggleSkipMonth,
 }: PayrollPeriodHeaderProps) {
   const [confirmAction, setConfirmAction] = useState<
-    { type: "GENERATE"; sync: boolean } | { type: "LOCK"; lock: boolean } | null
+    | { type: "GENERATE"; sync: boolean }
+    | { type: "LOCK"; lock: boolean }
+    | { type: "SKIP"; skip: boolean }
+    | null
   >(null);
 
   const isLocked = Boolean(snapshot?.isLocked);
+  const isSkipped = Boolean(snapshot?.isSkipped);
   const calendarDays = getCalendarDaysForYearMonth(month);
   const standardWorkDays = getStandardWorkDaysForMonth(month);
 
@@ -109,6 +116,19 @@ export function PayrollPeriodHeader({
                 </Button>
               )}
 
+              {!isLocked && (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  startIcon={<DoNotDisturbOnOutlinedIcon />}
+                  disabled={submitting}
+                  onClick={() => setConfirmAction({ type: "SKIP", skip: !isSkipped })}
+                >
+                  {isSkipped ? "Hủy bỏ qua" : "Bỏ qua kỳ"}
+                </Button>
+              )}
+
               {snapshot && (
                 <Button
                   variant="outlined"
@@ -145,8 +165,8 @@ export function PayrollPeriodHeader({
             {snapshot && (
               <Chip
                 size="small"
-                color={isLocked ? "error" : "success"}
-                label={isLocked ? "Đã khóa sổ" : "Đang mở kỳ"}
+                color={isLocked ? "error" : isSkipped ? "default" : "success"}
+                label={isLocked ? "Đã khóa sổ" : isSkipped ? "Đã bỏ qua kỳ" : "Đang mở kỳ"}
               />
             )}
           </Stack>
@@ -180,18 +200,26 @@ export function PayrollPeriodHeader({
             ? confirmAction.sync
               ? "Xác nhận đồng bộ lại khung chính sách mới"
               : "Xác nhận tính toán bảng kê tháng"
-            : confirmAction?.lock
-              ? "Xác nhận chốt sổ khóa kỳ lương"
-              : "Xác nhận mở khóa kỳ lương"
+            : confirmAction?.type === "SKIP"
+              ? confirmAction.skip
+                ? "Xác nhận bỏ qua kỳ lương"
+                : "Hủy bỏ qua kỳ lương"
+              : confirmAction?.lock
+                ? "Xác nhận chốt sổ khóa kỳ lương"
+                : "Xác nhận mở khóa kỳ lương"
         }
         description={
           confirmAction?.type === "GENERATE"
             ? confirmAction.sync
               ? `Hệ thống sẽ ghi đè snapshot kỳ ${month} bằng khung hoa hồng & thâm niên mới nhất hiện tại, sau đó tính lại toàn bộ nhân viên.`
               : `Hệ thống sẽ tính toán bảng kê kỳ ${month} theo snapshot ngày chốt và công chuẩn ${standardWorkDays} ngày.`
-            : confirmAction?.lock
-              ? `Sau khi khóa sổ kỳ ${month}, toàn bộ số liệu và snapshot sẽ đóng băng, không thể chỉnh sửa hay import thêm.`
-              : `Mở khóa kỳ ${month} sẽ cho phép chỉnh sửa số liệu và tính toán lại.`
+            : confirmAction?.type === "SKIP"
+              ? confirmAction.skip
+                ? `Đánh dấu kỳ ${month} là không phát sinh/bỏ qua để tắt cảnh báo nhắc chốt sổ.`
+                : `Mở lại kỳ ${month} về trạng thái bình thường.`
+              : confirmAction?.lock
+                ? `Sau khi khóa sổ kỳ ${month}, toàn bộ số liệu và snapshot sẽ đóng băng, không thể chỉnh sửa hay import thêm.`
+                : `Mở khóa kỳ ${month} sẽ cho phép chỉnh sửa số liệu và tính toán lại.`
         }
         warningText={
           confirmAction?.type === "LOCK" && confirmAction.lock
@@ -206,6 +234,8 @@ export function PayrollPeriodHeader({
           if (!confirmAction) return;
           if (confirmAction.type === "GENERATE") {
             await onGenerateMonth(confirmAction.sync);
+          } else if (confirmAction.type === "SKIP") {
+            await onToggleSkipMonth(confirmAction.skip);
           } else {
             await onToggleLockSnapshot(confirmAction.lock);
           }

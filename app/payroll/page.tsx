@@ -197,6 +197,28 @@ export default function PayrollPage() {
         </Alert>
       )}
 
+      {history?.previousMonthAlert &&
+        selectedMonth !== history.previousMonthAlert.month && (
+          <Alert
+            severity="warning"
+            sx={{ mb: 2, borderRadius: 2.5 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => setSelectedMonth(history.previousMonthAlert!.month)}
+              >
+                Mở kỳ {history.previousMonthAlert.month}
+              </Button>
+            }
+          >
+            Kỳ trước (<strong>{history.previousMonthAlert.month}</strong>){" "}
+            {history.previousMonthAlert.status === "NOT_CREATED"
+              ? "chưa được khởi tạo bảng kê."
+              : "đã tính nhưng chưa chốt sổ khóa kỳ."}
+          </Alert>
+        )}
+
       {loading || !history ? (
         <Box sx={{ py: 8, display: "flex", justifyContent: "center" }}>
           <CircularProgress />
@@ -222,6 +244,12 @@ export default function PayrollPage() {
               postHistoryAction(
                 { action: lock ? "LOCK_SNAPSHOT" : "UNLOCK_SNAPSHOT" },
                 lock ? `Đã chốt sổ khóa kỳ ${selectedMonth}.` : `Đã mở khóa kỳ ${selectedMonth}.`
+              )
+            }
+            onToggleSkipMonth={(skip) =>
+              postHistoryAction(
+                { action: skip ? "SKIP_MONTH" : "UNSKIP_MONTH" },
+                skip ? `Đã đánh dấu bỏ qua kỳ ${selectedMonth}.` : `Đã hủy bỏ qua kỳ ${selectedMonth}.`
               )
             }
           />

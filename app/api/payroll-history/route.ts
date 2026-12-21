@@ -20,7 +20,18 @@ import {
     getCurrentYearMonth,
     getStandardWorkDaysForMonth,
     matchSeniorityTier,
+    parseYearMonth,
+    resolveCycleIsoDate,
 } from "@/app/helpers/payroll-rules";
+
+function shiftYearMonth(yearMonth: string, deltaMonths: number): string {
+    const parsed = parseYearMonth(yearMonth);
+    if (!parsed) return yearMonth;
+    const total = parsed.year * 12 + (parsed.month - 1) + deltaMonths;
+    const y = Math.floor(total / 12);
+    const m = (total % 12) + 1;
+    return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}`;
+}
 import {
     ExcelPayoutImportRow,
     MonthlyPayrollPayoutRecord,
@@ -81,8 +92,11 @@ export async function GET(req: NextRequest) {
         const { searchParams } = new URL(req.url);
         const month = searchParams.get("month") || getCurrentYearMonth();
 
+        const currentYm = getCurrentYearMonth();
+        const prevYm = shiftYearMonth(currentYm, -1);
+
         const [monthRows, snapshotRows, payoutRows, auditRows, backups] = await Promise.all([
-            sql`SELECT month FROM payroll_monthly_snapshots ORDER BY month DESC`,
+            sql`SELECT month, is_locked, is_skipped FROM payroll_monthly_snapshots ORDER BY month DESC`,
             sql`SELECT * FROM payroll_monthly_snapshots WHERE month = ${month} LIMIT 1`,
             sql`
         SELECT * FROM monthly_payroll_payouts
@@ -97,10 +111,24 @@ export async function GET(req: NextRequest) {
             listPeriodBackups(month),
         ]);
 
-        const monthSet = new Set<string>([month, getCurrentYearMonth()]);
-        for (const r of monthRows) {
-            if (r.month) monthSet.add(String(r.month));
+        const monthSet = new Set<string>([month, currentYm]);
+        for (let offset = -12; offset <= 1; offset += 1) {
+            monthSet.add(shiftYearMonth(currentYm, offset));
         }
+        let prevRow: Record<string, unknown> | undefined;
+        for (const r of monthRows) {
+            if (r.month) {
+                const m = String(r.month);
+                monthSet.add(m);
+                if (m === prevYm) prevRow = r;
+            }
+        }
+
+        const previousMonthAlert: PayrollHistoryResponse["previousMonthAlert"] = !prevRow
+            ? { month: prevYm, status: "NOT_CREATED" }
+            : !prevRow.is_locked && !prevRow.is_skipped
+              ? { month: prevYm, status: "OPEN" }
+              : null;
 
         const payload: PayrollHistoryResponse = {
             month,
@@ -109,6 +137,7 @@ export async function GET(req: NextRequest) {
             payouts: payoutRows.map(mapPayoutRow),
             auditLogs: auditRows.map(mapAuditRow),
             backups,
+            previousMonthAlert,
         };
 
         return NextResponse.json(payload);
@@ -164,9 +193,16 @@ export async function POST(req: NextRequest) {
                 existingMap.set(String(row.employee_id), row);
             }
 
+            const monthEndIso = resolveCycleIsoDate(month, 31, 0);
+
             for (const emp of employees) {
                 const empId = String(emp.id);
                 const existing = existingMap.get(empId);
+                const joinDate = String(emp.join_date ?? "");
+                // Khi làm bù tháng cũ, bỏ qua nhân sự mới vào làm sau ngày cuối tháng đó
+                if (!existing && joinDate && monthEndIso && joinDate > monthEndIso) {
+                    continue;
+                }
                 const position = String(emp.position ?? "");
                 const branch = emp.branch ? String(emp.branch) : null;
                 const baseSalary = Math.max(0, Math.round(Number(emp.base_salary ?? 0)));
@@ -496,6 +532,34 @@ export async function POST(req: NextRequest) {
                     : `Mở khóa kỳ lương ${month} để điều chỉnh.`,
             });
 
+            return NextResponse.json({ success: true });
+        }
+
+        if (action === "SKIP_MONTH" || action === "UNSKIP_MONTH") {
+            const nextSkipped = action === "SKIP_MONTH";
+            const snap = await resolveMonthSnapshotForCalculation(month, false);
+            if (snap.isLocked) {
+                return NextResponse.json(
+                    { error: `Kỳ lương ${month} đã khóa sổ, không thể đổi trạng thái bỏ qua.` },
+                    { status: 400 }
+                );
+            }
+            await sql`
+        UPDATE payroll_monthly_snapshots
+        SET is_skipped = ${nextSkipped}, updated_at = NOW()
+        WHERE month = ${month}
+      `;
+            await recordPayrollAuditLog({
+                entityType: "MONTHLY_SNAPSHOT",
+                entityId: month,
+                entityLabel: `Snapshot kỳ ${month}`,
+                action: "UPDATE",
+                beforeState: { isSkipped: Boolean(snap.isSkipped) },
+                afterState: { isSkipped: nextSkipped },
+                summary: nextSkipped
+                    ? `Đánh dấu bỏ qua kỳ lương ${month}.`
+                    : `Hủy đánh dấu bỏ qua kỳ lương ${month}.`,
+            });
             return NextResponse.json({ success: true });
         }
 
