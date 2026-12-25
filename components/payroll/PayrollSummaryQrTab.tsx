@@ -5,9 +5,11 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
   Divider,
   FormControl,
+  FormControlLabel,
   Grid,
   IconButton,
   InputAdornment,
@@ -29,14 +31,22 @@ import {
   Typography,
 } from "@mui/material";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import QrCode2RoundedIcon from "@mui/icons-material/QrCode2Rounded";
 import RestoreRoundedIcon from "@mui/icons-material/RestoreRounded";
+import {
+  SOFT_CARD_SX,
+  SOFT_INPUT_SX,
+  SOFT_SELECT_MENU_PROPS,
+} from "@/components/common/payrollUiStyles";
 import { DEFAULT_PAGE_SIZE, formatVnd } from "@/app/helpers/payroll-rules";
 import { Employee, MonthlyPayrollPayoutRecord } from "@/types/hr";
 import { PayrollConfirmDialog } from "@/components/payroll-rules/PayrollConfirmDialog";
 import { EmployeeQrPayload, EmployeeVietQrDialog } from "./EmployeeVietQrDialog";
 import { BackupActionButton } from "./BackupActionButton";
+
+export type PayoutTargetColumn = "COMMISSION" | "SENIORITY";
 
 interface PayrollSummaryQrTabProps {
   month: string;
@@ -45,8 +55,12 @@ interface PayrollSummaryQrTabProps {
   employeesById: Record<string, Employee>;
   needsBackup: boolean;
   submitting: boolean;
-  onTogglePaidStatus: (payoutId: string, markPaid: boolean) => Promise<void>;
-  onBulkMarkPaid: (payoutIds: string[]) => Promise<void>;
+  onTogglePaidStatus: (
+    payoutId: string,
+    markPaid: boolean,
+    targets: PayoutTargetColumn[]
+  ) => Promise<void>;
+  onBulkMarkPaid: (payoutIds: string[], targets: PayoutTargetColumn[]) => Promise<void>;
   onCreateBackup: (scope: "FULL_PAYOUT") => Promise<void>;
   onOpenRollbackTab: () => void;
 }
@@ -65,6 +79,8 @@ export function PayrollSummaryQrTab({
 }: PayrollSummaryQrTabProps) {
   const [search, setSearch] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "PAID">("ALL");
+  const [payCommission, setPayCommission] = useState<boolean>(true);
+  const [paySeniority, setPaySeniority] = useState<boolean>(true);
   const [page, setPage] = useState<number>(0);
 
   const [qrTarget, setQrTarget] = useState<EmployeeQrPayload | null>(null);
@@ -74,8 +90,26 @@ export function PayrollSummaryQrTab({
     | null
   >(null);
 
+  const selectedTargets: PayoutTargetColumn[] = [
+    ...(payCommission ? (["COMMISSION"] as const) : []),
+    ...(paySeniority ? (["SENIORITY"] as const) : []),
+  ];
+
+  const getRowSelectedAmount = (row: MonthlyPayrollPayoutRecord) =>
+    (payCommission ? row.commissionAmount : 0) + (paySeniority ? row.seniorityBonusAmount : 0);
+
+  const isRowSelectedPaid = (row: MonthlyPayrollPayoutRecord) => {
+    if (selectedTargets.length === 0) return false;
+    const commPaid = (row.commissionPaymentStatus ?? row.paymentStatus) === "PAID";
+    const senPaid = (row.seniorityPaymentStatus ?? row.paymentStatus) === "PAID";
+    if (payCommission && paySeniority) return commPaid && senPaid;
+    return payCommission ? commPaid : senPaid;
+  };
+
   const filtered = payouts.filter((item) => {
-    if (statusFilter !== "ALL" && item.paymentStatus !== statusFilter) return false;
+    const rowPaid = isRowSelectedPaid(item);
+    if (statusFilter === "PAID" && !rowPaid) return false;
+    if (statusFilter === "PENDING" && rowPaid) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -93,20 +127,36 @@ export function PayrollSummaryQrTab({
 
   const totalCommission = filtered.reduce((s, r) => s + r.commissionAmount, 0);
   const totalSeniority = filtered.reduce((s, r) => s + r.seniorityBonusAmount, 0);
-  const totalGrand = filtered.reduce((s, r) => s + r.totalPayoutAmount, 0);
+  const totalSelected = filtered.reduce((s, r) => s + getRowSelectedAmount(r), 0);
   const pendingFilteredIds = filtered
-    .filter((r) => r.paymentStatus === "PENDING")
+    .filter((r) => !isRowSelectedPaid(r) && getRowSelectedAmount(r) > 0)
     .map((r) => r.id);
+
+  const selectedLabel =
+    payCommission && paySeniority
+      ? "Hoa hồng + Thâm niên"
+      : payCommission
+        ? "Hoa hồng"
+        : paySeniority
+          ? "Thưởng thâm niên"
+          : "Chưa chọn khoản nào";
 
   const openQrForRow = (row: MonthlyPayrollPayoutRecord) => {
     const emp = employeesById[row.employeeId];
+    const notePrefix =
+      payCommission && paySeniority
+        ? "LUONG"
+        : payCommission
+          ? "HOA HONG"
+          : "THAM NIEN";
     setQrTarget({
       employeeCode: row.employeeCode,
       employeeName: row.employeeName,
       bankName: emp?.bankName ?? "",
       bankAccountNumber: emp?.bankAccountNumber ?? "",
-      amount: row.totalPayoutAmount,
+      amount: getRowSelectedAmount(row),
       month,
+      notePrefix,
     });
   };
 
@@ -121,7 +171,7 @@ export function PayrollSummaryQrTab({
 
   return (
     <Stack spacing={2}>
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3.5 }}>
+      <Paper variant="outlined" sx={SOFT_CARD_SX}>
         <Stack
           direction={{ xs: "column", md: "row" }}
           spacing={1.25}
@@ -132,7 +182,7 @@ export function PayrollSummaryQrTab({
               Tổng Hợp Chi Trả &amp; Mã VietQR Từng Nhân Viên
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              Đối soát tổng tiền, mở mã VietQR chuyển khoản và xác nhận trạng thái thanh toán
+              Tích chọn cột cần thanh toán đợt này (Hoa hồng / Thâm niên) để tạo đúng số tiền VietQR
             </Typography>
           </Box>
 
@@ -161,6 +211,54 @@ export function PayrollSummaryQrTab({
           </Stack>
         </Stack>
 
+        {/* Chọn cột chi trả cho đợt thanh toán */}
+        <Box
+          sx={{
+            p: 1.5,
+            mb: 2,
+            borderRadius: 2.5,
+            bgcolor: "#f8fafc",
+            border: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            spacing={1.5}
+            useFlexGap
+            sx={{ alignItems: { sm: "center" }, justifyContent: "space-between", flexWrap: "wrap" }}
+          >
+            <Stack direction="row" spacing={2} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+              <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                Chọn cột chi trả &amp; tạo QR:
+              </Typography>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={payCommission}
+                    onChange={(e) => setPayCommission(e.target.checked)}
+                  />
+                }
+                label={<Typography variant="body2" sx={{ fontWeight: 600 }}>Hoa hồng</Typography>}
+              />
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    size="small"
+                    color="success"
+                    checked={paySeniority}
+                    onChange={(e) => setPaySeniority(e.target.checked)}
+                  />
+                }
+                label={<Typography variant="body2" sx={{ fontWeight: 600 }}>Thưởng thâm niên</Typography>}
+              />
+            </Stack>
+
+            <Chip size="small" color="primary" variant="outlined" label={`Đang chọn: ${selectedLabel}`} />
+          </Stack>
+        </Box>
+
         <Grid container spacing={1.5} sx={{ mb: 2 }}>
           <Grid size={{ xs: 12, sm: 4 }}>
             <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: "#eff6ff" }}>
@@ -183,12 +281,12 @@ export function PayrollSummaryQrTab({
             </Box>
           </Grid>
           <Grid size={{ xs: 12, sm: 4 }}>
-            <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: "#f8fafc" }}>
+            <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: "#f8fafc", border: "1px solid", borderColor: "divider" }}>
               <Typography variant="caption" color="text.secondary">
-                Tổng chi trả (HH + Thâm niên)
+                Tổng chi trả ({selectedLabel})
               </Typography>
               <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                {formatVnd(totalGrand)}
+                {formatVnd(totalSelected)}
               </Typography>
             </Box>
           </Grid>
@@ -208,7 +306,7 @@ export function PayrollSummaryQrTab({
                 setSearch(e.target.value);
                 setPage(0);
               }}
-              sx={{ minWidth: { sm: 260 } }}
+              sx={{ ...SOFT_INPUT_SX, minWidth: { sm: 280 } }}
               slotProps={{
                 input: {
                   startAdornment: (
@@ -216,16 +314,31 @@ export function PayrollSummaryQrTab({
                       <SearchRoundedIcon fontSize="small" color="action" />
                     </InputAdornment>
                   ),
+                  endAdornment: search ? (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        aria-label="Xóa tìm kiếm"
+                        onClick={() => {
+                          setSearch("");
+                          setPage(0);
+                        }}
+                      >
+                        <CloseRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : undefined,
                 },
               }}
             />
 
-            <FormControl size="small" sx={{ minWidth: 180 }}>
-              <InputLabel id="summary-status-filter">Trạng thái chi trả</InputLabel>
+            <FormControl size="small" sx={{ ...SOFT_INPUT_SX, minWidth: 190 }}>
+              <InputLabel id="summary-status-filter">Trạng thái ({selectedLabel})</InputLabel>
               <Select<"ALL" | "PENDING" | "PAID">
                 labelId="summary-status-filter"
-                label="Trạng thái chi trả"
+                label={`Trạng thái (${selectedLabel})`}
                 value={statusFilter}
+                MenuProps={SOFT_SELECT_MENU_PROPS}
                 onChange={(e: SelectChangeEvent<"ALL" | "PENDING" | "PAID">) => {
                   setStatusFilter(e.target.value as "ALL" | "PENDING" | "PAID");
                   setPage(0);
@@ -238,7 +351,7 @@ export function PayrollSummaryQrTab({
             </FormControl>
           </Stack>
 
-          {pendingFilteredIds.length > 0 && (
+          {pendingFilteredIds.length > 0 && selectedTargets.length > 0 && (
             <Button
               variant="outlined"
               color="success"
@@ -247,7 +360,7 @@ export function PayrollSummaryQrTab({
               disabled={submitting}
               onClick={() => setConfirmAction({ type: "BULK_PAID", ids: pendingFilteredIds })}
             >
-              Duyệt đã trả ({pendingFilteredIds.length})
+              Duyệt đã trả {selectedLabel} ({pendingFilteredIds.length})
             </Button>
           )}
         </Stack>
@@ -256,6 +369,10 @@ export function PayrollSummaryQrTab({
         <Stack spacing={1.25} sx={{ display: { xs: "flex", md: "none" } }}>
           {paged.map((row) => {
             const emp = employeesById[row.employeeId];
+            const commPaid = (row.commissionPaymentStatus ?? row.paymentStatus) === "PAID";
+            const senPaid = (row.seniorityPaymentStatus ?? row.paymentStatus) === "PAID";
+            const rowPaid = isRowSelectedPaid(row);
+            const selectedAmount = getRowSelectedAmount(row);
             return (
               <Box
                 key={row.id}
@@ -275,20 +392,20 @@ export function PayrollSummaryQrTab({
                   </Box>
                   <Chip
                     size="small"
-                    color={row.paymentStatus === "PAID" ? "success" : "warning"}
-                    label={row.paymentStatus === "PAID" ? "Đã trả" : "Chờ trả"}
+                    color={rowPaid ? "success" : "warning"}
+                    label={rowPaid ? "Đã trả" : "Chờ trả"}
                   />
                 </Stack>
 
                 <Stack spacing={0.4} sx={{ my: 1 }}>
                   <Typography variant="caption" color="primary.main">
-                    Hoa hồng: <strong>{formatVnd(row.commissionAmount)}</strong>
+                    Hoa hồng: <strong>{formatVnd(row.commissionAmount)}</strong> ({commPaid ? "Đã trả" : "Chờ trả"})
                   </Typography>
                   <Typography variant="caption" color="success.main">
-                    Thâm niên: <strong>{formatVnd(row.seniorityBonusAmount)}</strong>
+                    Thâm niên: <strong>{formatVnd(row.seniorityBonusAmount)}</strong> ({senPaid ? "Đã trả" : "Chờ trả"})
                   </Typography>
                   <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                    Tổng chi trả: {formatVnd(row.totalPayoutAmount)}
+                    Đợt này ({selectedLabel}): {formatVnd(selectedAmount)}
                   </Typography>
                 </Stack>
 
@@ -297,6 +414,7 @@ export function PayrollSummaryQrTab({
                   <Button
                     size="small"
                     variant="outlined"
+                    disabled={selectedTargets.length === 0 || selectedAmount <= 0}
                     startIcon={<QrCode2RoundedIcon fontSize="small" />}
                     onClick={() => openQrForRow(row)}
                   >
@@ -304,16 +422,17 @@ export function PayrollSummaryQrTab({
                   </Button>
                   <Button
                     size="small"
-                    color={row.paymentStatus === "PAID" ? "inherit" : "success"}
+                    disabled={selectedTargets.length === 0}
+                    color={rowPaid ? "inherit" : "success"}
                     onClick={() =>
                       setConfirmAction({
                         type: "SINGLE_PAID",
                         record: row,
-                        markPaid: row.paymentStatus !== "PAID",
+                        markPaid: !rowPaid,
                       })
                     }
                   >
-                    {row.paymentStatus === "PAID" ? "Hoàn chờ trả" : "Xác nhận đã trả"}
+                    {rowPaid ? "Hoàn chờ trả" : "Xác nhận đã trả"}
                   </Button>
                 </Stack>
               </Box>
@@ -336,7 +455,7 @@ export function PayrollSummaryQrTab({
                   Thâm niên
                 </TableCell>
                 <TableCell sx={{ fontWeight: 700 }} align="right">
-                  Tổng chi trả
+                  Chi trả đợt này
                 </TableCell>
                 <TableCell sx={{ fontWeight: 700 }} align="center">
                   Trạng thái
@@ -349,6 +468,10 @@ export function PayrollSummaryQrTab({
             <TableBody>
               {paged.map((row) => {
                 const emp = employeesById[row.employeeId];
+                const commPaid = (row.commissionPaymentStatus ?? row.paymentStatus) === "PAID";
+                const senPaid = (row.seniorityPaymentStatus ?? row.paymentStatus) === "PAID";
+                const rowPaid = isRowSelectedPaid(row);
+                const selectedAmount = getRowSelectedAmount(row);
                 return (
                   <TableRow key={row.id} hover>
                     <TableCell>{row.employeeCode}</TableCell>
@@ -384,47 +507,73 @@ export function PayrollSummaryQrTab({
                           {formatVnd(row.commissionAmount)}
                         </Box>
                       </Tooltip>
+                      <Typography
+                        variant="caption"
+                        color={commPaid ? "success.main" : "text.secondary"}
+                        sx={{ display: "block", fontSize: "0.7rem" }}
+                      >
+                        {commPaid ? "Đã trả" : "Chờ trả"}
+                      </Typography>
                     </TableCell>
-                    <TableCell align="right">{formatVnd(row.seniorityBonusAmount)}</TableCell>
                     <TableCell align="right">
-                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        {formatVnd(row.totalPayoutAmount)}
+                      <Typography variant="body2">{formatVnd(row.seniorityBonusAmount)}</Typography>
+                      <Typography
+                        variant="caption"
+                        color={senPaid ? "success.main" : "text.secondary"}
+                        sx={{ display: "block", fontSize: "0.7rem" }}
+                      >
+                        {senPaid ? "Đã trả" : "Chờ trả"}
+                      </Typography>
+                    </TableCell>
+                    <TableCell align="right">
+                      <Typography variant="body2" color="primary.main" sx={{ fontWeight: 700 }}>
+                        {formatVnd(selectedAmount)}
                       </Typography>
                     </TableCell>
                     <TableCell align="center">
                       <Chip
                         size="small"
-                        color={row.paymentStatus === "PAID" ? "success" : "warning"}
-                        label={row.paymentStatus === "PAID" ? "Đã trả" : "Chờ trả"}
+                        color={rowPaid ? "success" : "warning"}
+                        label={rowPaid ? "Đã trả" : "Chờ trả"}
                       />
                     </TableCell>
                     <TableCell align="right">
                       <Stack direction="row" spacing={0.5} sx={{ justifyContent: "flex-end" }}>
-                        <Tooltip title="Mở mã VietQR">
-                          <IconButton size="small" color="primary" onClick={() => openQrForRow(row)}>
-                            <QrCode2RoundedIcon fontSize="small" />
-                          </IconButton>
+                        <Tooltip title="Mở mã VietQR theo cột đã chọn">
+                          <span>
+                            <IconButton
+                              size="small"
+                              color="primary"
+                              disabled={selectedTargets.length === 0 || selectedAmount <= 0}
+                              onClick={() => openQrForRow(row)}
+                            >
+                              <QrCode2RoundedIcon fontSize="small" />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                         <Tooltip
                           title={
-                            row.paymentStatus === "PAID"
-                              ? "Hoàn về chờ thanh toán"
-                              : "Xác nhận đã thanh toán"
+                            rowPaid
+                              ? `Hoàn về chờ thanh toán (${selectedLabel})`
+                              : `Xác nhận đã thanh toán (${selectedLabel})`
                           }
                         >
-                          <IconButton
-                            size="small"
-                            color={row.paymentStatus === "PAID" ? "default" : "success"}
-                            onClick={() =>
-                              setConfirmAction({
-                                type: "SINGLE_PAID",
-                                record: row,
-                                markPaid: row.paymentStatus !== "PAID",
-                              })
-                            }
-                          >
-                            <CheckCircleRoundedIcon fontSize="small" />
-                          </IconButton>
+                          <span>
+                            <IconButton
+                              size="small"
+                              disabled={selectedTargets.length === 0}
+                              color={rowPaid ? "default" : "success"}
+                              onClick={() =>
+                                setConfirmAction({
+                                  type: "SINGLE_PAID",
+                                  record: row,
+                                  markPaid: !rowPaid,
+                                })
+                              }
+                            >
+                              <CheckCircleRoundedIcon fontSize="small" />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                       </Stack>
                     </TableCell>
@@ -452,25 +601,29 @@ export function PayrollSummaryQrTab({
         open={Boolean(confirmAction)}
         title={
           confirmAction?.type === "BULK_PAID"
-            ? "Xác nhận thanh toán hàng loạt"
-            : "Xác nhận đổi trạng thái chi trả"
+            ? `Xác nhận thanh toán hàng loạt (${selectedLabel})`
+            : `Xác nhận đổi trạng thái (${selectedLabel})`
         }
         description={
           confirmAction?.type === "BULK_PAID"
-            ? `Đánh dấu "Đã thanh toán" cho toàn bộ ${confirmAction.ids.length} nhân viên đang chờ chi trả trong danh sách lọc?`
+            ? `Đánh dấu "Đã thanh toán" phần ${selectedLabel} cho ${confirmAction.ids.length} nhân viên?`
             : confirmAction?.type === "SINGLE_PAID"
-              ? `${confirmAction.markPaid ? "Đánh dấu Đã thanh toán" : "Chuyển về Chờ thanh toán"} cho ${confirmAction.record.employeeName}?`
+              ? `${confirmAction.markPaid ? "Đánh dấu Đã thanh toán" : "Chuyển về Chờ thanh toán"} phần ${selectedLabel} cho ${confirmAction.record.employeeName}?`
               : ""
         }
         confirmLabel="Xác nhận thực hiện"
         submitting={submitting}
         onClose={() => setConfirmAction(null)}
         onConfirm={async () => {
-          if (!confirmAction) return;
+          if (!confirmAction || selectedTargets.length === 0) return;
           if (confirmAction.type === "BULK_PAID") {
-            await onBulkMarkPaid(confirmAction.ids);
+            await onBulkMarkPaid(confirmAction.ids, selectedTargets);
           } else {
-            await onTogglePaidStatus(confirmAction.record.id, confirmAction.markPaid);
+            await onTogglePaidStatus(
+              confirmAction.record.id,
+              confirmAction.markPaid,
+              selectedTargets
+            );
           }
           setConfirmAction(null);
         }}

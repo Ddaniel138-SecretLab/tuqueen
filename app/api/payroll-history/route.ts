@@ -67,6 +67,12 @@ function mapPayoutRow(row: Record<string, unknown>): MonthlyPayrollPayoutRecord 
         totalPayoutAmount: Number(row.total_payout_amount ?? 0),
         paymentStatus: row.payment_status === "PAID" ? "PAID" : "PENDING",
         paidAt: row.paid_at ? String(row.paid_at) : null,
+        commissionPaymentStatus:
+            row.commission_payment_status === "PAID" ? "PAID" : "PENDING",
+        commissionPaidAt: row.commission_paid_at ? String(row.commission_paid_at) : null,
+        seniorityPaymentStatus:
+            row.seniority_payment_status === "PAID" ? "PAID" : "PENDING",
+        seniorityPaidAt: row.seniority_paid_at ? String(row.seniority_paid_at) : null,
         paymentNote: row.payment_note ? String(row.payment_note) : null,
         updatedAt: row.updated_at ? String(row.updated_at) : undefined,
     };
@@ -500,6 +506,10 @@ export async function POST(req: NextRequest) {
             if (payoutIds.length === 0) {
                 return NextResponse.json({ error: "Không có bản ghi nào được chọn." }, { status: 400 });
             }
+            const rawTargets = Array.isArray(body.targets) ? body.targets.map(String) : ["COMMISSION", "SENIORITY"];
+            const payComm = rawTargets.includes("COMMISSION");
+            const paySen = rawTargets.includes("SENIORITY");
+
             await sql`
         UPDATE monthly_payroll_payouts
         SET

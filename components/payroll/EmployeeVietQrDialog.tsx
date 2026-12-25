@@ -29,6 +29,7 @@ export interface EmployeeQrPayload {
   bankAccountNumber: string;
   amount: number;
   month: string;
+  notePrefix?: string;
 }
 
 interface EmployeeVietQrDialogProps {
@@ -44,8 +45,9 @@ export function EmployeeVietQrDialog({ target, onClose }: EmployeeVietQrDialogPr
 
   if (!target) return null;
 
+  const prefix = target.notePrefix || "LUONG";
   const transferNote = sanitizeTransferNote(
-    `LUONG ${target.month.replace("-", "")} ${target.employeeCode}`
+    `${prefix} ${target.month.replace("-", "")} ${target.employeeCode}`
   );
   const qrUrl = buildEmployeeVietQrUrl({
     bankName: target.bankName,

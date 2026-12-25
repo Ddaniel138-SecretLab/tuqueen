@@ -28,6 +28,11 @@ import {
 } from "@/app/helpers/payroll-rules";
 import { PayrollMonthlySnapshot } from "@/types/hr";
 import { PayrollConfirmDialog } from "@/components/payroll-rules/PayrollConfirmDialog";
+import {
+  SOFT_CARD_SX,
+  SOFT_INPUT_SX,
+  SOFT_SELECT_MENU_PROPS,
+} from "@/components/common/payrollUiStyles";
 
 interface PayrollPeriodHeaderProps {
   month: string;
@@ -66,15 +71,16 @@ export function PayrollPeriodHeader({
 
   return (
     <>
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3.5 }}>
+      <Paper variant="outlined" sx={SOFT_CARD_SX}>
         <Grid container spacing={1.5} sx={{ alignItems: "center" }}>
           <Grid size={{ xs: 12, sm: 4, md: 3 }}>
-            <FormControl fullWidth size="small">
+            <FormControl fullWidth size="small" sx={SOFT_INPUT_SX}>
               <InputLabel id="payroll-month-select">Kỳ lương (Tháng)</InputLabel>
               <Select<string>
                 labelId="payroll-month-select"
                 label="Kỳ lương (Tháng)"
                 value={month}
+                MenuProps={SOFT_SELECT_MENU_PROPS}
                 onChange={(e: SelectChangeEvent<string>) => onChangeMonth(e.target.value)}
               >
                 {availableMonths.map((m) => (

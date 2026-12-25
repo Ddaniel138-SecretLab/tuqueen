@@ -59,9 +59,14 @@ const NAV_ITEMS: NavItem[] = [
     icon: <TuneRoundedIcon fontSize="small" />,
   },
   {
-    label: "Tính lương & VietQR",
+    label: "Tính Hoa hồng & Thâm niên",
     href: "/payroll",
     icon: <QrCode2RoundedIcon fontSize="small" />,
+  },
+  {
+    label: "Lương Excel & QR",
+    href: "/salary-qr",
+    icon: <ReceiptLongRoundedIcon fontSize="small" />,
   },
 ];
 

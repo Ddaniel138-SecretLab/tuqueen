@@ -35,6 +35,11 @@ import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import RestoreRoundedIcon from "@mui/icons-material/RestoreRounded";
 import StorefrontRoundedIcon from "@mui/icons-material/StorefrontRounded";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import {
+  SOFT_CARD_SX,
+  SOFT_INPUT_SX,
+} from "@/components/common/payrollUiStyles";
 import {
   DEFAULT_PAGE_SIZE,
   formatVnd,
@@ -154,7 +159,7 @@ export function PayrollCommissionTab({
 
   return (
     <Stack spacing={2}>
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3.5 }}>
+      <Paper variant="outlined" sx={SOFT_CARD_SX}>
         <Stack spacing={1.75} sx={{ mb: 2 }}>
           <Stack
             direction={{ xs: "column", lg: "row" }}
@@ -291,7 +296,7 @@ export function PayrollCommissionTab({
             setSearch(e.target.value);
             setPage(0);
           }}
-          sx={{ mb: 2, maxWidth: { sm: 360 } }}
+          sx={{ ...SOFT_INPUT_SX, mb: 2, maxWidth: { sm: 380 } }}
           slotProps={{
             input: {
               startAdornment: (
@@ -299,6 +304,20 @@ export function PayrollCommissionTab({
                   <SearchRoundedIcon fontSize="small" color="action" />
                 </InputAdornment>
               ),
+              endAdornment: search ? (
+                <InputAdornment position="end">
+                  <IconButton
+                    size="small"
+                    aria-label="Xóa tìm kiếm"
+                    onClick={() => {
+                      setSearch("");
+                      setPage(0);
+                    }}
+                  >
+                    <CloseRoundedIcon fontSize="small" />
+                  </IconButton>
+                </InputAdornment>
+              ) : undefined,
             },
           }}
         />

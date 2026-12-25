@@ -26,8 +26,15 @@ import {
   Typography,
 } from "@mui/material";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import RestoreRoundedIcon from "@mui/icons-material/RestoreRounded";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
+import { IconButton } from "@mui/material";
+import {
+  SOFT_CARD_SX,
+  SOFT_INPUT_SX,
+  SOFT_SELECT_MENU_PROPS,
+} from "@/components/common/payrollUiStyles";
 import {
   DEFAULT_PAGE_SIZE,
   formatIsoDateVi,
@@ -101,7 +108,7 @@ export function PayrollSeniorityTab({
 
   return (
     <Stack spacing={2}>
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3.5 }}>
+      <Paper variant="outlined" sx={SOFT_CARD_SX}>
         <Stack
           direction={{ xs: "column", md: "row" }}
           spacing={1.25}
@@ -193,7 +200,7 @@ export function PayrollSeniorityTab({
               setSearch(e.target.value);
               setPage(0);
             }}
-            sx={{ minWidth: { sm: 260 } }}
+            sx={{ ...SOFT_INPUT_SX, minWidth: { sm: 280 } }}
             slotProps={{
               input: {
                 startAdornment: (
@@ -201,16 +208,31 @@ export function PayrollSeniorityTab({
                     <SearchRoundedIcon fontSize="small" color="action" />
                   </InputAdornment>
                 ),
+                endAdornment: search ? (
+                  <InputAdornment position="end">
+                    <IconButton
+                      size="small"
+                      aria-label="Xóa tìm kiếm"
+                      onClick={() => {
+                        setSearch("");
+                        setPage(0);
+                      }}
+                    >
+                      <CloseRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </InputAdornment>
+                ) : undefined,
               },
             }}
           />
 
-          <FormControl size="small" sx={{ minWidth: 210 }}>
+          <FormControl size="small" sx={{ ...SOFT_INPUT_SX, minWidth: 210 }}>
             <InputLabel id="seniority-filter-label">Nhóm nhân sự</InputLabel>
             <Select<SeniorityFilter>
               labelId="seniority-filter-label"
               label="Nhóm nhân sự"
               value={filter}
+              MenuProps={SOFT_SELECT_MENU_PROPS}
               onChange={(e: SelectChangeEvent<SeniorityFilter>) => {
                 setFilter(e.target.value as SeniorityFilter);
                 setPage(0);

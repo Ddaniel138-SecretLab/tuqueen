@@ -263,6 +263,28 @@ export async function ensurePayrollRulesSchema() {
     CREATE INDEX IF NOT EXISTS idx_payroll_period_backups_month
     ON payroll_period_backups (month, created_at DESC)
   `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS monthly_excel_salaries (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      month VARCHAR(7) NOT NULL,
+      employee_code VARCHAR(64) NOT NULL,
+      employee_name VARCHAR(255) NOT NULL,
+      bank_name VARCHAR(128) NOT NULL DEFAULT '',
+      bank_account_number VARCHAR(64) NOT NULL DEFAULT '',
+      salary_amount BIGINT NOT NULL DEFAULT 0,
+      payment_status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
+      note TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (month, employee_code)
+    )
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_monthly_excel_salaries_month
+    ON monthly_excel_salaries (month, employee_code)
+  `;
 }
 
 export function mapEmployeeRow(row: Record<string, unknown>): Employee {

@@ -20,6 +20,13 @@ import {
 } from "@mui/material";
 import RestoreRoundedIcon from "@mui/icons-material/RestoreRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import { IconButton } from "@mui/material";
+import {
+  SOFT_CARD_SX,
+  SOFT_INPUT_SX,
+  SOFT_SELECT_MENU_PROPS,
+} from "@/components/common/payrollUiStyles";
 import { DEFAULT_PAGE_SIZE } from "@/app/helpers/payroll-rules";
 import { PayrollBackupRecord, PayrollBackupScope } from "@/types/hr";
 import { PayrollConfirmDialog } from "@/components/payroll-rules/PayrollConfirmDialog";
@@ -78,7 +85,7 @@ export function PayrollBackupsTab({
 
   return (
     <Stack spacing={2}>
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 2.5 }, borderRadius: 3.5 }}>
+      <Paper variant="outlined" sx={SOFT_CARD_SX}>
         <Stack
           direction={{ xs: "column", md: "row" }}
           spacing={1.25}
@@ -118,7 +125,7 @@ export function PayrollBackupsTab({
               setSearch(e.target.value);
               setPage(0);
             }}
-            sx={{ minWidth: { sm: 280 } }}
+            sx={{ ...SOFT_INPUT_SX, minWidth: { sm: 290 } }}
             slotProps={{
               input: {
                 startAdornment: (
@@ -126,16 +133,31 @@ export function PayrollBackupsTab({
                     <SearchRoundedIcon fontSize="small" color="action" />
                   </InputAdornment>
                 ),
+                endAdornment: search ? (
+                  <InputAdornment position="end">
+                    <IconButton
+                      size="small"
+                      aria-label="Xóa tìm kiếm"
+                      onClick={() => {
+                        setSearch("");
+                        setPage(0);
+                      }}
+                    >
+                      <CloseRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </InputAdornment>
+                ) : undefined,
               },
             }}
           />
 
-          <FormControl size="small" sx={{ minWidth: 210 }}>
+          <FormControl size="small" sx={{ ...SOFT_INPUT_SX, minWidth: 210 }}>
             <InputLabel id="backup-scope-filter">Phạm vi sao lưu</InputLabel>
             <Select<"ALL" | PayrollBackupScope>
               labelId="backup-scope-filter"
               label="Phạm vi sao lưu"
               value={scopeFilter}
+              MenuProps={SOFT_SELECT_MENU_PROPS}
               onChange={(e: SelectChangeEvent<"ALL" | PayrollBackupScope>) => {
                 setScopeFilter(e.target.value as "ALL" | PayrollBackupScope);
                 setPage(0);

@@ -346,6 +346,10 @@ export interface MonthlyPayrollPayoutRecord {
   totalPayoutAmount: number;
   paymentStatus: PayoutPaymentStatus;
   paidAt: string | null;
+  commissionPaymentStatus?: PayoutPaymentStatus;
+  commissionPaidAt?: string | null;
+  seniorityPaymentStatus?: PayoutPaymentStatus;
+  seniorityPaidAt?: string | null;
   paymentNote: string | null;
   updatedAt?: string;
 }

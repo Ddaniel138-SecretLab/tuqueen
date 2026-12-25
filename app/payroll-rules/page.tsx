@@ -16,6 +16,9 @@ import {
     Typography,
 } from "@mui/material";
 import QrCode2RoundedIcon from "@mui/icons-material/QrCode2Rounded";
+import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
+import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
+import { SEGMENTED_TABS_SX } from "@/components/common/payrollUiStyles";
 import { DEFAULT_PAYROLL_POLICY, getCurrentYearMonth } from "@/app/helpers/payroll-rules";
 import {
     CommissionRuleUpsertPayload,
@@ -190,15 +193,24 @@ export default function PayrollRulesPage() {
                 </Alert>
             )}
 
-            <Box sx={{ borderBottom: 1, borderColor: "divider", mb: 2.5 }}>
+            <Box sx={{ mb: 2.5 }}>
                 <Tabs
                     value={activeTab}
                     onChange={(_, val: number) => setActiveTab(val)}
                     variant="scrollable"
                     scrollButtons="auto"
+                    sx={SEGMENTED_TABS_SX}
                 >
-                    <Tab label="1. Khung chính sách & Lịch chốt" sx={{ fontWeight: 600 }} />
-                    <Tab label="2. Nhật ký thay đổi" sx={{ fontWeight: 600 }} />
+                    <Tab
+                        icon={<TuneRoundedIcon fontSize="small" />}
+                        iconPosition="start"
+                        label="1. Khung chính sách & Lịch chốt"
+                    />
+                    <Tab
+                        icon={<HistoryRoundedIcon fontSize="small" />}
+                        iconPosition="start"
+                        label="2. Nhật ký thay đổi"
+                    />
                 </Tabs>
             </Box>
 

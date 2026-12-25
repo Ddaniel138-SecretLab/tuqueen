@@ -16,6 +16,11 @@ import {
   Typography,
 } from "@mui/material";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
+import MonetizationOnRoundedIcon from "@mui/icons-material/MonetizationOnRounded";
+import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRounded";
+import QrCode2RoundedIcon from "@mui/icons-material/QrCode2Rounded";
+import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
+import { SEGMENTED_TABS_SX } from "@/components/common/payrollUiStyles";
 import { getCurrentYearMonth } from "@/app/helpers/payroll-rules";
 import {
   Employee,
@@ -254,19 +259,33 @@ export default function PayrollPage() {
             }
           />
 
-          <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
+          <Box>
             <Tabs
               value={activeTab}
               onChange={(_, val: number) => setActiveTab(val)}
               variant="scrollable"
               scrollButtons="auto"
+              sx={SEGMENTED_TABS_SX}
             >
-              <Tab label="1. Tính hoa hồng" sx={{ fontWeight: 600 }} />
-              <Tab label="2. Thưởng thâm niên" sx={{ fontWeight: 600 }} />
-              <Tab label="3. Tổng hợp & VietQR" sx={{ fontWeight: 600 }} />
               <Tab
+                icon={<MonetizationOnRoundedIcon fontSize="small" />}
+                iconPosition="start"
+                label="1. Tính hoa hồng"
+              />
+              <Tab
+                icon={<WorkspacePremiumRoundedIcon fontSize="small" />}
+                iconPosition="start"
+                label="2. Thưởng thâm niên"
+              />
+              <Tab
+                icon={<QrCode2RoundedIcon fontSize="small" />}
+                iconPosition="start"
+                label="3. Tổng hợp & VietQR"
+              />
+              <Tab
+                icon={<HistoryRoundedIcon fontSize="small" />}
+                iconPosition="start"
                 label={`4. Backup & Rollback (${monthBackups.length})`}
-                sx={{ fontWeight: 600 }}
               />
             </Tabs>
           </Box>
@@ -331,15 +350,15 @@ export default function PayrollPage() {
               employeesById={employeesById}
               needsBackup={needsBackup}
               submitting={submitting}
-              onTogglePaidStatus={(payoutId, markPaid) =>
+              onTogglePaidStatus={(payoutId, markPaid, targets) =>
                 postHistoryAction(
-                  { action: markPaid ? "MARK_PAID" : "REVERT_PENDING", payoutId },
+                  { action: markPaid ? "MARK_PAID" : "REVERT_PENDING", payoutId, targets },
                   markPaid ? "Đã xác nhận thanh toán." : "Đã hoàn về trạng thái chờ trả."
                 )
               }
-              onBulkMarkPaid={(payoutIds) =>
+              onBulkMarkPaid={(payoutIds, targets) =>
                 postHistoryAction(
-                  { action: "MARK_BULK_PAID", payoutIds },
+                  { action: "MARK_BULK_PAID", payoutIds, targets },
                   `Đã duyệt thanh toán cho ${payoutIds.length} nhân viên.`
                 )
               }
