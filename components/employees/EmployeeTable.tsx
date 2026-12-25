@@ -16,26 +16,35 @@ import {
   Typography,
 } from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
+import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
 import PersonOffIcon from "@mui/icons-material/PersonOff";
 import {
-  calculateTenureMonths,
-  resolveEffectiveStartDate,
-  toIsoDate,
-} from "@/app/helpers/date-and-workdays";
-import { Employee } from "@/types/hr";
+  calculateSeniorityMonths,
+  DEFAULT_PAYROLL_POLICY,
+  getTodayIsoDate,
+  resolveEmployeeSeniorityStartDate,
+} from "@/app/helpers/payroll-rules";
+import { Employee, PayrollPolicySettings } from "@/types/hr";
 
 interface EmployeeTableProps {
   employees: Employee[];
+  policy?: PayrollPolicySettings;
   onEdit: (employee: Employee) => void;
   onSoftDelete: (employee: Employee) => void;
   onViewHistory: (emp: Employee) => void;
 }
 
-export function EmployeeTable({ employees, onEdit, onSoftDelete }: EmployeeTableProps) {
+export function EmployeeTable({
+  employees,
+  policy = DEFAULT_PAYROLL_POLICY,
+  onEdit,
+  onSoftDelete,
+  onViewHistory,
+}: EmployeeTableProps) {
   const [todayIso, setTodayIso] = useState<string>("");
 
   useEffect(() => {
-    setTodayIso(toIsoDate(new Date()));
+    setTodayIso(getTodayIsoDate());
   }, []);
 
   return (
@@ -65,13 +74,11 @@ export function EmployeeTable({ employees, onEdit, onSoftDelete }: EmployeeTable
             </TableRow>
           ) : (
             employees.map((emp: Employee) => {
-              const startIso = resolveEffectiveStartDate(
-                emp.joinDate,
-                emp.leaveDate,
-                emp.rejoinDate
-              );
+              const startIso = resolveEmployeeSeniorityStartDate(emp, policy);
               const tenureMonths =
-                emp.isResigned || !todayIso ? 0 : calculateTenureMonths(startIso, todayIso);
+                emp.isResigned || !todayIso
+                  ? 0
+                  : calculateSeniorityMonths(emp, policy, todayIso);
 
               return (
                 <TableRow key={emp.id} hover sx={{ opacity: emp.isResigned ? 0.65 : 1 }}>
@@ -104,7 +111,9 @@ export function EmployeeTable({ employees, onEdit, onSoftDelete }: EmployeeTable
                   </TableCell>
                   <TableCell>
                     <Typography variant="body2">
-                      {emp.rejoinDate ? `Quay lại: ${emp.rejoinDate}` : `Vào: ${emp.joinDate}`}
+                      {emp.rejoinDate && policy.seniorityRejoinPolicy === "rejoin_reset"
+                        ? `Quay lại: ${emp.rejoinDate}`
+                        : `Mốc: ${startIso}`}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
                       {emp.isResigned
@@ -120,6 +129,11 @@ export function EmployeeTable({ employees, onEdit, onSoftDelete }: EmployeeTable
                     />
                   </TableCell>
                   <TableCell align="right">
+                    <Tooltip title="Lịch sử thay đổi & Khôi phục">
+                      <IconButton size="small" onClick={() => onViewHistory(emp)}>
+                        <HistoryRoundedIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
                     <Tooltip title="Chỉnh sửa hồ sơ">
                       <IconButton size="small" onClick={() => onEdit(emp)}>
                         <EditIcon fontSize="small" />

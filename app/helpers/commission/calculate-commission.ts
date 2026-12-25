@@ -59,6 +59,10 @@ export function calculateMonthlyCommissions({
         }
     }
 
+    const enteredBranchKeys = new Set(
+        Object.keys(revenues.branchRevenues ?? {}).map((k) => normalizeLookupKey(k))
+    );
+
     // Tiền xử lý tính hợp lệ & gom nhóm mẫu số cho các quy tắc chia quỹ (BRANCH / COMPANY)
     // Key nhóm:
     // - BRANCH_REVENUE  -> `BRANCH::${posKey}::${branchKey}`
@@ -76,14 +80,17 @@ export function calculateMonthlyCommissions({
                 emp,
                 rule: null,
                 eligible: false,
-                reason: "Chức vụ chưa khai báo hoặc đang tạm ngưng hoa hồng",
+                reason:
+                    emp.isEligible === false
+                        ? emp.ineligibleReason || "Không thuộc diện hưởng hoa hồng kỳ này"
+                        : "Chức vụ chưa khai báo hoặc đang tạm ngưng hoa hồng",
                 cleanWorkDays: sanitizeWorkDays(emp.actualWorkDays),
                 groupKey: null as string | null,
             };
         }
 
         const check = evaluateEmployeeRuleEligibility(emp, rule);
-        if (!check.eligible && check.reason) {
+        if (!check.eligible && emp.isEligible !== false && check.reason) {
             if (rule.revenueSource === "BRANCH_REVENUE" && !normalizeLookupKey(emp.branch)) {
                 warningsSet.add(
                     `Nhân viên ${emp.fullName} (${emp.employeeCode}) giữ chức vụ "${emp.position}" tính theo chi nhánh nhưng chưa có thông tin Chi nhánh.`
@@ -95,9 +102,7 @@ export function calculateMonthlyCommissions({
         if (rule.revenueSource === "BRANCH_REVENUE") {
             const branchKey = normalizeLookupKey(emp.branch);
             groupKey = `BRANCH::${posKey}::${branchKey}`;
-            if (branchKey && !(branchKey in Object.fromEntries(
-                Object.entries(revenues.branchRevenues ?? {}).map(([k, v]) => [normalizeLookupKey(k), v])
-            ))) {
+            if (check.eligible && branchKey && !enteredBranchKeys.has(branchKey)) {
                 warningsSet.add(`Chi nhánh "${emp.branch}" chưa được nhập doanh thu tháng ${yearMonth}.`);
             }
         } else if (rule.revenueSource === "COMPANY_REVENUE") {

@@ -26,18 +26,25 @@ interface QrModalProps {
 }
 
 export default function QrModal({ request, onClose }: QrModalProps) {
-  const [copiedField, setCopiedField] = useState<string | null>(null);
-  const [imgError, setImgError] = useState(false);
+  const [copiedState, setCopiedState] = useState<{ key: string; field: string } | null>(null);
+  const [failedQrUrl, setFailedQrUrl] = useState<string | null>(null);
 
   if (!request) return null;
 
   const qrUrl = buildVietQrUrl(request);
   const bankCode = normalizeBankCode(request.bank);
+  const requestKey = `${request.id}:${qrUrl}`;
+  const copiedField = copiedState?.key === requestKey ? copiedState.field : null;
+  const imgError = failedQrUrl === qrUrl;
 
-  const handleCopy = (field: string, value: string) => {
-    navigator.clipboard.writeText(value);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(null), 1500);
+  const handleCopy = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedState({ key: requestKey, field });
+      setTimeout(() => setCopiedState(null), 1500);
+    } catch {
+      // Clipboard permission denied or unavailable
+    }
   };
 
   return (
@@ -96,7 +103,7 @@ export default function QrModal({ request, onClose }: QrModalProps) {
               component="img"
               src={qrUrl}
               alt={`VietQR ${request.stk}`}
-              onError={() => setImgError(true)}
+              onError={() => setFailedQrUrl(qrUrl)}
               sx={{
                 width: 240,
                 height: 240,

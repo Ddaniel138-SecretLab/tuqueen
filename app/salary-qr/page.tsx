@@ -39,6 +39,7 @@ import {
   useTheme,
 } from "@mui/material";
 import UploadFileRoundedIcon from "@mui/icons-material/UploadFileRounded";
+import PersonAddRoundedIcon from "@mui/icons-material/PersonAddRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import QrCode2RoundedIcon from "@mui/icons-material/QrCode2Rounded";
@@ -152,6 +153,17 @@ export default function SalaryQrPage() {
     }
   };
 
+  const openCreateForm = () => {
+    setEditingId(null);
+    setFormCode("");
+    setFormName("");
+    setFormBank("");
+    setFormStk("");
+    setFormSalary(0);
+    setFormNote("");
+    setFormOpen(true);
+  };
+
   const openEditForm = (row: ExcelSalaryRecord) => {
     setEditingId(row.id);
     setFormCode(row.employeeCode);
@@ -229,6 +241,15 @@ export default function SalaryQrPage() {
               useFlexGap
               sx={{ justifyContent: { sm: "flex-end" }, flexWrap: "wrap", alignItems: "center" }}
             >
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<PersonAddRoundedIcon />}
+                disabled={submitting}
+                onClick={openCreateForm}
+              >
+                Thêm nhân viên
+              </Button>
               <Button
                 variant="contained"
                 size="small"

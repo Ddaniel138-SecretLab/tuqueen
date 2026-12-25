@@ -40,8 +40,8 @@ interface EmployeeVietQrDialogProps {
 export function EmployeeVietQrDialog({ target, onClose }: EmployeeVietQrDialogProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
-  const [copiedField, setCopiedField] = useState<string | null>(null);
-  const [imgError, setImgError] = useState<boolean>(false);
+  const [copiedState, setCopiedState] = useState<{ key: string; field: string } | null>(null);
+  const [failedQrUrl, setFailedQrUrl] = useState<string | null>(null);
 
   if (!target) return null;
 
@@ -57,11 +57,18 @@ export function EmployeeVietQrDialog({ target, onClose }: EmployeeVietQrDialogPr
     note: transferNote,
   });
   const bankCode = normalizeBankCode(target.bankName || "");
+  const targetKey = `${target.employeeCode}:${target.month}:${target.amount}:${prefix}`;
+  const copiedField = copiedState?.key === targetKey ? copiedState.field : null;
+  const imgError = Boolean(qrUrl && failedQrUrl === qrUrl);
 
-  const handleCopy = (field: string, value: string) => {
-    navigator.clipboard.writeText(value);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField(null), 1500);
+  const handleCopy = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedState({ key: targetKey, field });
+      setTimeout(() => setCopiedState(null), 1500);
+    } catch {
+      // Clipboard permission denied or unavailable
+    }
   };
 
   return (
@@ -121,7 +128,7 @@ export function EmployeeVietQrDialog({ target, onClose }: EmployeeVietQrDialogPr
                 component="img"
                 src={qrUrl}
                 alt={`VietQR ${target.bankAccountNumber}`}
-                onError={() => setImgError(true)}
+                onError={() => setFailedQrUrl(qrUrl)}
                 sx={{ width: "100%", maxWidth: 260, height: "auto", borderRadius: 2 }}
               />
             ) : (

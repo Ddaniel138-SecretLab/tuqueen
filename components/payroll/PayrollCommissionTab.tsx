@@ -46,8 +46,14 @@ import {
   getCalendarDaysForYearMonth,
   getStandardWorkDaysForMonth,
 } from "@/app/helpers/payroll-rules";
-import { COMMISSION_REVENUE_SOURCE_OPTIONS } from "@/app/helpers/commission/constants";
-import { resolveCompanyTotalRevenue } from "@/app/helpers/commission/revenue-source";
+import {
+  COMMISSION_REVENUE_SOURCE_OPTIONS,
+  MAX_VALID_WORK_DAYS,
+} from "@/app/helpers/commission/constants";
+import {
+  resolveBranchRevenue,
+  resolveCompanyTotalRevenue,
+} from "@/app/helpers/commission/revenue-source";
 import {
   CommissionRevenueSource,
   ExcelPayoutImportRow,
@@ -110,13 +116,18 @@ export function PayrollCommissionTab({
   const [revenueDialogOpen, setRevenueDialogOpen] = useState<boolean>(false);
 
   const [editTarget, setEditTarget] = useState<MonthlyPayrollPayoutRecord | null>(null);
-  const [editRevenue, setEditRevenue] = useState<number>(0);
-  const [editWorkDays, setEditWorkDays] = useState<number>(0);
+  const [editRevenueInput, setEditRevenueInput] = useState<string>("0");
+  const [editWorkDaysInput, setEditWorkDaysInput] = useState<string>("0");
   const [editNote, setEditNote] = useState<string>("");
   const [editConfirmOpen, setEditConfirmOpen] = useState<boolean>(false);
 
   const calendarDays = getCalendarDaysForYearMonth(month);
   const standardWorkDays = getStandardWorkDaysForMonth(month);
+  const editRevenue = Math.max(0, Math.round(Number(editRevenueInput || 0)));
+  const parsedEditWork = Number(editWorkDaysInput || 0);
+  const editWorkDays = Number.isFinite(parsedEditWork)
+    ? Math.min(MAX_VALID_WORK_DAYS, Math.max(0, parsedEditWork))
+    : 0;
 
   const filtered = payouts.filter((item) => {
     const q = search.trim().toLowerCase();
@@ -143,8 +154,8 @@ export function PayrollCommissionTab({
 
   const openEditDialog = (record: MonthlyPayrollPayoutRecord) => {
     setEditTarget(record);
-    setEditRevenue(record.revenueAmount);
-    setEditWorkDays(record.workDays);
+    setEditRevenueInput(String(record.revenueAmount));
+    setEditWorkDaysInput(String(record.workDays));
     setEditNote(record.paymentNote ?? "");
   };
 
@@ -239,7 +250,7 @@ export function PayrollCommissionTab({
                 Doanh thu CN kỳ {month}:
               </Typography>
               {branches.map((branch) => {
-                const val = revenuesSnapshot?.branchRevenues?.[branch] ?? 0;
+                const val = revenuesSnapshot ? resolveBranchRevenue(branch, revenuesSnapshot) : 0;
                 return (
                   <Chip
                     key={branch}
@@ -522,27 +533,27 @@ export function PayrollCommissionTab({
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Alert severity="info" sx={{ fontSize: "0.78rem" }}>
-              Công chuẩn kỳ {month}: <strong>{standardWorkDays} ngày</strong> ({calendarDays} - 4).
+              Công chuẩn kỳ {month}: <strong>{standardWorkDays} ngày</strong> ({calendarDays} - 4). Hỗ
+              trợ nhập tối đa <strong>{MAX_VALID_WORK_DAYS} công</strong> (gồm tăng ca); việc khóa
+              trần 100% hay tính vượt trần áp dụng theo quy tắc của chức vụ.
             </Alert>
             <TextField
               fullWidth
               size="small"
               type="number"
               label="Doanh thu cá nhân (VNĐ)"
-              value={editRevenue}
-              onChange={(e) => setEditRevenue(Math.max(0, Number(e.target.value)))}
+              value={editRevenueInput}
+              onChange={(e) => setEditRevenueInput(e.target.value)}
               slotProps={{ htmlInput: { min: 0, step: 100000 } }}
             />
             <TextField
               fullWidth
               size="small"
               type="number"
-              label={`Số ngày công thực tế (Tối đa ${calendarDays})`}
-              value={editWorkDays}
-              onChange={(e) =>
-                setEditWorkDays(Math.min(calendarDays, Math.max(0, Number(e.target.value))))
-              }
-              slotProps={{ htmlInput: { min: 0, max: calendarDays, step: 0.5 } }}
+              label={`Số ngày công thực tế (Tối đa ${MAX_VALID_WORK_DAYS})`}
+              value={editWorkDaysInput}
+              onChange={(e) => setEditWorkDaysInput(e.target.value)}
+              slotProps={{ htmlInput: { min: 0, max: MAX_VALID_WORK_DAYS, step: 0.5 } }}
             />
             <TextField
               fullWidth

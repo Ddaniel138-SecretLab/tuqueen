@@ -50,6 +50,10 @@ export function getDaysInMonth(year: number, month1To12: number): number {
     }
 }
 
+export function isValidYearMonth(yearMonth: string): boolean {
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth.trim());
+}
+
 export function parseYearMonth(yearMonth: string): { year: number; month: number } | null {
     const [yStr, mStr] = yearMonth.split("-");
     const year = Number(yStr);
@@ -185,6 +189,40 @@ export function resolveEmployeeSeniorityStartDate(
         return employee.officialJoinDate;
     }
     return employee.joinDate;
+}
+
+/**
+ * Xác định nhân viên có đang ở trạng thái nghỉ việc trong kỳ lương `yearMonth` hay không.
+ * - Nhân viên đang nghỉ (`isResigned = true`): nghỉ việc (không tính công chuẩn & hoa hồng),
+ *   trừ trường hợp tính bù một kỳ cũ trước ngày `leaveDate`.
+ * - Nhân viên đã quay lại làm việc (`isResigned = false`, có `rejoinDate > leaveDate`):
+ *   chỉ coi là nghỉ ở các kỳ nằm lọt trong khoảng nghỉ (`leaveDate <= monthEnd && rejoinDate > monthEnd`),
+ *   còn từ kỳ có `rejoinDate` trở đi được tính lại bình thường.
+ */
+export function isEmployeeResignedForPeriod(
+    employee: Pick<Employee, "isResigned" | "leaveDate" | "rejoinDate">,
+    yearMonth: string
+): boolean {
+    const monthEndIso = resolveCycleIsoDate(yearMonth, 31, 0);
+    if (!monthEndIso) return Boolean(employee.isResigned);
+
+    const leaveDate = employee.leaveDate || null;
+    const rejoinDate = employee.rejoinDate || null;
+
+    if (employee.isResigned) {
+        if (!leaveDate || leaveDate <= monthEndIso) {
+            return true;
+        }
+        return false;
+    }
+
+    if (leaveDate && rejoinDate && rejoinDate > leaveDate) {
+        if (leaveDate <= monthEndIso && rejoinDate > monthEndIso) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 /**

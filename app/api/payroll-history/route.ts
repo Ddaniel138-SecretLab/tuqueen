@@ -13,16 +13,33 @@ import {
     recalculateMonthCommissions,
     restorePeriodBackup,
 } from "@/app/helpers/payroll-backup.server";
+import { MAX_VALID_WORK_DAYS } from "@/app/helpers/commission/constants";
 import {
     calculateSeniorityBonus,
     calculateSeniorityMonths,
-    getCalendarDaysForYearMonth,
     getCurrentYearMonth,
     getStandardWorkDaysForMonth,
+    isEmployeeResignedForPeriod,
+    isValidYearMonth,
     matchSeniorityTier,
     parseYearMonth,
     resolveCycleIsoDate,
 } from "@/app/helpers/payroll-rules";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolvePayoutTargets(rawTargets: unknown): { payComm: boolean; paySen: boolean } {
+    if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+        return { payComm: true, paySen: true };
+    }
+    const normalized = rawTargets.map((item) => String(item).toUpperCase());
+    const payComm = normalized.includes("COMMISSION");
+    const paySen = normalized.includes("SENIORITY");
+    if (!payComm && !paySen) {
+        return { payComm: true, paySen: true };
+    }
+    return { payComm, paySen };
+}
 
 function shiftYearMonth(yearMonth: string, deltaMonths: number): string {
     const parsed = parseYearMonth(yearMonth);
@@ -96,7 +113,13 @@ export async function GET(req: NextRequest) {
     try {
         await ensurePayrollRulesSchema();
         const { searchParams } = new URL(req.url);
-        const month = searchParams.get("month") || getCurrentYearMonth();
+        const month = (searchParams.get("month") || getCurrentYearMonth()).trim();
+        if (!isValidYearMonth(month)) {
+            return NextResponse.json(
+                { error: "Định dạng tháng không hợp lệ (cần YYYY-MM)." },
+                { status: 400 }
+            );
+        }
 
         const currentYm = getCurrentYearMonth();
         const prevYm = shiftYearMonth(currentYm, -1);
@@ -161,7 +184,13 @@ export async function POST(req: NextRequest) {
         await ensurePayrollRulesSchema();
         const body = (await req.json()) as Record<string, unknown>;
         const action = String(body.action ?? "");
-        const month = String(body.month || getCurrentYearMonth());
+        const month = String(body.month || getCurrentYearMonth()).trim();
+        if (!isValidYearMonth(month)) {
+            return NextResponse.json(
+                { error: "Định dạng tháng không hợp lệ (cần YYYY-MM)." },
+                { status: 400 }
+            );
+        }
 
         if (action === "GENERATE_MONTH") {
             const forceSync = Boolean(body.syncCurrentRules);
@@ -199,48 +228,79 @@ export async function POST(req: NextRequest) {
                 existingMap.set(String(row.employee_id), row);
             }
 
+            const monthStartIso = `${month}-01`;
             const monthEndIso = resolveCycleIsoDate(month, 31, 0);
 
             for (const emp of employees) {
                 const empId = String(emp.id);
                 const existing = existingMap.get(empId);
                 const joinDate = String(emp.join_date ?? "");
-                // Khi làm bù tháng cũ, bỏ qua nhân sự mới vào làm sau ngày cuối tháng đó
-                if (!existing && joinDate && monthEndIso && joinDate > monthEndIso) {
-                    continue;
+                const leaveDate = emp.leave_date ? String(emp.leave_date) : null;
+                const rejoinDate = emp.rejoin_date ? String(emp.rejoin_date) : null;
+                const isResigned = Boolean(emp.is_resigned);
+
+                const resignedInPeriod = isEmployeeResignedForPeriod(
+                    { isResigned, leaveDate, rejoinDate },
+                    month
+                );
+
+                // Khi làm bù tháng cũ hoặc khởi tạo kỳ mới:
+                // - Bỏ qua nhân sự mới vào làm sau ngày cuối tháng đó
+                // - Bỏ qua nhân sự đã nghỉ việc từ trước đầu tháng đó (trừ khi đã có dòng trong bảng kê)
+                if (!existing) {
+                    if (joinDate && monthEndIso && joinDate > monthEndIso) {
+                        continue;
+                    }
+                    if (resignedInPeriod && (!leaveDate || leaveDate < monthStartIso)) {
+                        continue;
+                    }
                 }
+
                 const position = String(emp.position ?? "");
                 const branch = emp.branch ? String(emp.branch) : null;
                 const baseSalary = Math.max(0, Math.round(Number(emp.base_salary ?? 0)));
 
                 const revenueAmount = existing ? Math.max(0, Math.round(Number(existing.revenue_amount ?? 0))) : 0;
-                const workDays = existing
-                    ? Number(existing.work_days ?? standardWorkDays)
-                    : standardWorkDays;
+
+                // Nhân viên đã nghỉ việc không được tính công chuẩn; nếu quay lại làm việc thì cấp lại công chuẩn
+                let workDays = standardWorkDays;
+                if (resignedInPeriod) {
+                    workDays = 0;
+                } else if (existing) {
+                    const prevWorkDays = Number(existing.work_days ?? standardWorkDays);
+                    const prevExplanation = String(existing.commission_explanation ?? "");
+                    const wasMarkedResignedZero =
+                        prevWorkDays === 0 && prevExplanation.includes("nghỉ việc");
+                    workDays = wasMarkedResignedZero ? standardWorkDays : prevWorkDays;
+                }
 
                 const seniorityMonths = calculateSeniorityMonths(
                     {
-                        joinDate: String(emp.join_date ?? ""),
+                        joinDate,
                         officialJoinDate: emp.official_join_date ? String(emp.official_join_date) : null,
-                        rejoinDate: emp.rejoin_date ? String(emp.rejoin_date) : null,
-                        leaveDate: emp.leave_date ? String(emp.leave_date) : null,
-                        isResigned: Boolean(emp.is_resigned),
+                        rejoinDate,
+                        leaveDate,
+                        isResigned,
                     },
                     snapshot.policy,
                     snapshot.seniorityCutoffDate
                 );
 
                 const appliedTier = matchSeniorityTier(seniorityMonths, snapshot.seniorityTiers);
-                const seniorityBonusAmount = calculateSeniorityBonus(
-                    baseSalary,
-                    appliedTier,
-                    {
-                        isResigned: Boolean(emp.is_resigned),
-                        leaveDate: emp.leave_date ? String(emp.leave_date) : null,
-                    },
-                    snapshot.policy,
-                    snapshot.seniorityCutoffDate
-                );
+                const resignedBeforeMonth =
+                    resignedInPeriod && (!leaveDate || leaveDate < monthStartIso);
+                const seniorityBonusAmount = resignedBeforeMonth
+                    ? 0
+                    : calculateSeniorityBonus(
+                          baseSalary,
+                          appliedTier,
+                          {
+                              isResigned,
+                              leaveDate,
+                          },
+                          snapshot.policy,
+                          snapshot.seniorityCutoffDate
+                      );
 
                 await sql`
           INSERT INTO monthly_payroll_payouts (
@@ -272,6 +332,7 @@ export async function POST(req: NextRequest) {
             branch = EXCLUDED.branch,
             position = EXCLUDED.position,
             base_salary_snapshot = EXCLUDED.base_salary_snapshot,
+            work_days = EXCLUDED.work_days,
             standard_work_days_snapshot = EXCLUDED.standard_work_days_snapshot,
             seniority_months = EXCLUDED.seniority_months,
             applied_seniority_tier = EXCLUDED.applied_seniority_tier,
@@ -297,7 +358,6 @@ export async function POST(req: NextRequest) {
                 );
             }
 
-            const maxCalendarDays = getCalendarDaysForYearMonth(month);
             const standardWorkDays = getStandardWorkDaysForMonth(month);
             const importRows = Array.isArray(body.rows) ? (body.rows as ExcelPayoutImportRow[]) : [];
 
@@ -307,24 +367,53 @@ export async function POST(req: NextRequest) {
                 label: `Tự động trước Import Excel (${importRows.length} dòng)`,
             });
 
+            const empRows = await sql`
+        SELECT id, is_resigned, leave_date, rejoin_date FROM employees
+      `;
+            const empMap = new Map<string, Record<string, unknown>>();
+            for (const e of empRows) {
+                empMap.set(String(e.id), e);
+            }
+
             let updatedCount = 0;
+            const resignedSkippedWarnings: string[] = [];
 
             for (const item of importRows) {
                 const code = String(item.employeeCode ?? "").trim();
                 if (!code) continue;
 
                 const existingRows = await sql`
-          SELECT id FROM monthly_payroll_payouts
+          SELECT id, employee_id, employee_name FROM monthly_payroll_payouts
           WHERE month = ${month} AND LOWER(employee_code) = LOWER(${code})
           LIMIT 1
         `;
                 if (existingRows.length === 0) continue;
 
+                const payoutRow = existingRows[0];
+                const emp = empMap.get(String(payoutRow.employee_id));
+                const resignedInPeriod = emp
+                    ? isEmployeeResignedForPeriod(
+                          {
+                              isResigned: Boolean(emp.is_resigned),
+                              leaveDate: emp.leave_date ? String(emp.leave_date) : null,
+                              rejoinDate: emp.rejoin_date ? String(emp.rejoin_date) : null,
+                          },
+                          month
+                      )
+                    : false;
+
+                if (resignedInPeriod) {
+                    resignedSkippedWarnings.push(
+                        `${String(payoutRow.employee_name ?? code)} (${code}) đã nghỉ việc nên giữ 0 công và 0đ hoa hồng.`
+                    );
+                    continue;
+                }
+
                 const safeRevenue = Math.max(0, Math.round(Number(item.revenueAmount ?? 0)));
                 const rawWork = Number(item.workDays);
                 const safeWorkDays =
                     Number.isFinite(rawWork) && rawWork >= 0
-                        ? Math.min(maxCalendarDays, Number(rawWork.toFixed(2)))
+                        ? Math.min(MAX_VALID_WORK_DAYS, Number(rawWork.toFixed(2)))
                         : standardWorkDays;
 
                 await sql`
@@ -334,7 +423,7 @@ export async function POST(req: NextRequest) {
             work_days = ${safeWorkDays},
             standard_work_days_snapshot = ${standardWorkDays},
             updated_at = NOW()
-          WHERE id = ${existingRows[0].id}::uuid
+          WHERE id = ${payoutRow.id}::uuid
         `;
                 updatedCount += 1;
             }
@@ -351,7 +440,7 @@ export async function POST(req: NextRequest) {
                     importedCount: updatedCount,
                     totalSubmitted: importRows.length,
                     standardWorkDays: calc.standardWorkDays,
-                    maxCalendarDays,
+                    maxValidWorkDays: MAX_VALID_WORK_DAYS,
                 },
                 summary: `Import Excel doanh thu & ngày công cho ${updatedCount}/${importRows.length} nhân viên kỳ ${month} (Công chuẩn: ${calc.standardWorkDays} ngày).`,
             });
@@ -359,12 +448,15 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({
                 updatedCount,
                 standardWorkDays: calc.standardWorkDays,
-                warnings: calc.warnings,
+                warnings: [...resignedSkippedWarnings, ...calc.warnings],
             });
         }
 
         if (action === "UPDATE_SINGLE_PAYOUT") {
             const payoutId = String(body.payoutId ?? "");
+            if (!UUID_REGEX.test(payoutId)) {
+                return NextResponse.json({ error: "Mã bản ghi không hợp lệ." }, { status: 400 });
+            }
             const snapshot = await resolveMonthSnapshotForCalculation(month, false);
             if (snapshot.isLocked) {
                 return NextResponse.json(
@@ -374,24 +466,46 @@ export async function POST(req: NextRequest) {
             }
 
             const rows = await sql`
-        SELECT id, employee_name FROM monthly_payroll_payouts WHERE id = ${payoutId}::uuid LIMIT 1
+        SELECT p.id, p.employee_id, p.employee_name, e.is_resigned, e.leave_date, e.rejoin_date
+        FROM monthly_payroll_payouts p
+        LEFT JOIN employees e ON e.id = p.employee_id
+        WHERE p.id = ${payoutId}::uuid AND p.month = ${month}
+        LIMIT 1
       `;
             if (rows.length === 0) {
                 return NextResponse.json({ error: "Không tìm thấy bản ghi bảng kê." }, { status: 404 });
             }
 
+            const row = rows[0];
+            const resignedInPeriod = isEmployeeResignedForPeriod(
+                {
+                    isResigned: Boolean(row.is_resigned),
+                    leaveDate: row.leave_date ? String(row.leave_date) : null,
+                    rejoinDate: row.rejoin_date ? String(row.rejoin_date) : null,
+                },
+                month
+            );
+            if (resignedInPeriod) {
+                return NextResponse.json(
+                    {
+                        error:
+                            "Nhân viên này đã nghỉ việc trong kỳ nên không tính công chuẩn và hoa hồng. Hãy cập nhật Ngày gia nhập lại nếu nhân viên đã quay lại làm việc.",
+                    },
+                    { status: 400 }
+                );
+            }
+
             await createPeriodBackup({
                 month,
                 scope: "COMMISSION",
-                label: `Tự động trước sửa công/DT (${String(rows[0].employee_name ?? "")})`,
+                label: `Tự động trước sửa công/DT (${String(row.employee_name ?? "")})`,
             });
 
-            const maxCalendarDays = getCalendarDaysForYearMonth(month);
             const standardWorkDays = getStandardWorkDaysForMonth(month);
             const safeRevenue = Math.max(0, Math.round(Number(body.revenueAmount ?? 0)));
             const rawWork = Number(body.workDays ?? standardWorkDays);
             const safeWorkDays = Math.min(
-                maxCalendarDays,
+                MAX_VALID_WORK_DAYS,
                 Math.max(0, Number.isFinite(rawWork) ? Number(rawWork.toFixed(2)) : standardWorkDays)
             );
             const note = body.paymentNote ? String(body.paymentNote).trim() : null;
@@ -404,7 +518,7 @@ export async function POST(req: NextRequest) {
           standard_work_days_snapshot = ${standardWorkDays},
           payment_note = ${note},
           updated_at = NOW()
-        WHERE id = ${payoutId}::uuid
+        WHERE id = ${payoutId}::uuid AND month = ${month}
       `;
 
             const calc = await recalculateMonthCommissions(month, snapshot);
@@ -473,8 +587,8 @@ export async function POST(req: NextRequest) {
 
         if (action === "ROLLBACK_BACKUP") {
             const backupId = String(body.backupId ?? "");
-            if (!backupId) {
-                return NextResponse.json({ error: "Thiếu mã bản sao lưu." }, { status: 400 });
+            if (!UUID_REGEX.test(backupId)) {
+                return NextResponse.json({ error: "Mã bản sao lưu không hợp lệ." }, { status: 400 });
             }
             const snapshot = await resolveMonthSnapshotForCalculation(month, false);
             if (snapshot.isLocked) {
@@ -489,32 +603,105 @@ export async function POST(req: NextRequest) {
 
         if (action === "MARK_PAID" || action === "REVERT_PENDING") {
             const payoutId = String(body.payoutId ?? "");
+            if (!UUID_REGEX.test(payoutId)) {
+                return NextResponse.json({ error: "Mã bản ghi không hợp lệ." }, { status: 400 });
+            }
             const nextStatus = action === "MARK_PAID" ? "PAID" : "PENDING";
+            const { payComm, paySen } = resolvePayoutTargets(body.targets);
+
+            const currentRows = await sql`
+        SELECT
+          payment_status, paid_at,
+          commission_payment_status, commission_paid_at,
+          seniority_payment_status, seniority_paid_at
+        FROM monthly_payroll_payouts
+        WHERE id = ${payoutId}::uuid AND month = ${month}
+        LIMIT 1
+      `;
+            if (currentRows.length === 0) {
+                return NextResponse.json({ error: "Không tìm thấy bản ghi bảng kê." }, { status: 404 });
+            }
+
+            const cur = currentRows[0];
+            const nowIso = new Date().toISOString();
+            const nextCommStatus = payComm
+                ? nextStatus
+                : cur.commission_payment_status === "PAID"
+                  ? "PAID"
+                  : "PENDING";
+            const nextCommPaidAt = payComm
+                ? nextStatus === "PAID"
+                    ? nowIso
+                    : null
+                : cur.commission_paid_at
+                  ? String(cur.commission_paid_at)
+                  : null;
+
+            const nextSenStatus = paySen
+                ? nextStatus
+                : cur.seniority_payment_status === "PAID"
+                  ? "PAID"
+                  : "PENDING";
+            const nextSenPaidAt = paySen
+                ? nextStatus === "PAID"
+                    ? nowIso
+                    : null
+                : cur.seniority_paid_at
+                  ? String(cur.seniority_paid_at)
+                  : null;
+
+            const nextOverallStatus =
+                nextCommStatus === "PAID" && nextSenStatus === "PAID" ? "PAID" : "PENDING";
+            const nextOverallPaidAt =
+                nextOverallStatus === "PAID"
+                    ? cur.paid_at
+                        ? String(cur.paid_at)
+                        : nowIso
+                    : null;
+
             await sql`
         UPDATE monthly_payroll_payouts
         SET
-          payment_status = ${nextStatus},
-          paid_at = ${nextStatus === "PAID" ? new Date().toISOString() : null},
+          commission_payment_status = ${nextCommStatus},
+          commission_paid_at = ${nextCommPaidAt},
+          seniority_payment_status = ${nextSenStatus},
+          seniority_paid_at = ${nextSenPaidAt},
+          payment_status = ${nextOverallStatus},
+          paid_at = ${nextOverallPaidAt},
           updated_at = NOW()
-        WHERE id = ${payoutId}::uuid
+        WHERE id = ${payoutId}::uuid AND month = ${month}
       `;
             return NextResponse.json({ success: true });
         }
 
         if (action === "MARK_BULK_PAID") {
-            const payoutIds = Array.isArray(body.payoutIds) ? body.payoutIds.map(String) : [];
+            const payoutIds = Array.isArray(body.payoutIds)
+                ? body.payoutIds.map(String).filter((id) => UUID_REGEX.test(id))
+                : [];
             if (payoutIds.length === 0) {
-                return NextResponse.json({ error: "Không có bản ghi nào được chọn." }, { status: 400 });
+                return NextResponse.json({ error: "Không có bản ghi hợp lệ nào được chọn." }, { status: 400 });
             }
-            const rawTargets = Array.isArray(body.targets) ? body.targets.map(String) : ["COMMISSION", "SENIORITY"];
-            const payComm = rawTargets.includes("COMMISSION");
-            const paySen = rawTargets.includes("SENIORITY");
+            const { payComm, paySen } = resolvePayoutTargets(body.targets);
 
             await sql`
         UPDATE monthly_payroll_payouts
         SET
-          payment_status = 'PAID',
-          paid_at = NOW(),
+          commission_payment_status = CASE WHEN ${payComm} THEN 'PAID' ELSE commission_payment_status END,
+          commission_paid_at = CASE WHEN ${payComm} THEN NOW() ELSE commission_paid_at END,
+          seniority_payment_status = CASE WHEN ${paySen} THEN 'PAID' ELSE seniority_payment_status END,
+          seniority_paid_at = CASE WHEN ${paySen} THEN NOW() ELSE seniority_paid_at END,
+          payment_status = CASE
+            WHEN (CASE WHEN ${payComm} THEN 'PAID' ELSE commission_payment_status END) = 'PAID'
+             AND (CASE WHEN ${paySen} THEN 'PAID' ELSE seniority_payment_status END) = 'PAID'
+            THEN 'PAID'
+            ELSE 'PENDING'
+          END,
+          paid_at = CASE
+            WHEN (CASE WHEN ${payComm} THEN 'PAID' ELSE commission_payment_status END) = 'PAID'
+             AND (CASE WHEN ${paySen} THEN 'PAID' ELSE seniority_payment_status END) = 'PAID'
+            THEN COALESCE(paid_at, NOW())
+            ELSE paid_at
+          END,
           updated_at = NOW()
         WHERE month = ${month} AND id = ANY(${payoutIds}::uuid[])
       `;

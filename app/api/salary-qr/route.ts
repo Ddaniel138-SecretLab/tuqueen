@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensurePayrollRulesSchema, sql } from "@/lib/db";
-import { getCurrentYearMonth, parseYearMonth } from "@/app/helpers/payroll-rules";
+import {
+  getCurrentYearMonth,
+  isValidYearMonth,
+  parseYearMonth,
+} from "@/app/helpers/payroll-rules";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ExcelSalaryRecord {
   id: string;
@@ -44,7 +50,13 @@ export async function GET(req: NextRequest) {
     await ensurePayrollRulesSchema();
     const { searchParams } = new URL(req.url);
     const currentYm = getCurrentYearMonth();
-    const month = searchParams.get("month") || currentYm;
+    const month = (searchParams.get("month") || currentYm).trim();
+    if (!isValidYearMonth(month)) {
+      return NextResponse.json(
+        { error: "Định dạng tháng không hợp lệ (cần YYYY-MM)." },
+        { status: 400 }
+      );
+    }
 
     const [monthRows, recordRows, empCodeRows] = await Promise.all([
       sql`SELECT DISTINCT month FROM monthly_excel_salaries ORDER BY month DESC`,
@@ -81,7 +93,13 @@ export async function POST(req: NextRequest) {
     await ensurePayrollRulesSchema();
     const body = (await req.json()) as Record<string, unknown>;
     const action = String(body.action ?? "");
-    const month = String(body.month || getCurrentYearMonth());
+    const month = String(body.month || getCurrentYearMonth()).trim();
+    if (!isValidYearMonth(month)) {
+      return NextResponse.json(
+        { error: "Định dạng tháng không hợp lệ (cần YYYY-MM)." },
+        { status: 400 }
+      );
+    }
 
     if (action === "IMPORT_EXCEL") {
       const rawRows = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : [];
@@ -225,11 +243,14 @@ export async function POST(req: NextRequest) {
 
     if (action === "TOGGLE_PAID") {
       const id = String(body.id ?? "");
+      if (!UUID_REGEX.test(id)) {
+        return NextResponse.json({ error: "Mã bản ghi không hợp lệ." }, { status: 400 });
+      }
       const nextStatus = body.markPaid ? "PAID" : "PENDING";
       await sql`
         UPDATE monthly_excel_salaries
         SET payment_status = ${nextStatus}, updated_at = NOW()
-        WHERE id = ${id}::uuid
+        WHERE id = ${id}::uuid AND month = ${month}
       `;
       return NextResponse.json({ success: true });
     }
@@ -249,11 +270,17 @@ export async function DELETE(req: NextRequest) {
     const month = searchParams.get("month");
 
     if (id) {
+      if (!UUID_REGEX.test(id)) {
+        return NextResponse.json({ error: "Mã bản ghi không hợp lệ." }, { status: 400 });
+      }
       await sql`DELETE FROM monthly_excel_salaries WHERE id = ${id}::uuid`;
       return NextResponse.json({ success: true });
     }
 
     if (month) {
+      if (!isValidYearMonth(month)) {
+        return NextResponse.json({ error: "Định dạng tháng không hợp lệ." }, { status: 400 });
+      }
       await sql`DELETE FROM monthly_excel_salaries WHERE month = ${month}`;
       return NextResponse.json({ success: true });
     }

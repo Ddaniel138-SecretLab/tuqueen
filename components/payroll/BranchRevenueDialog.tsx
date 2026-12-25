@@ -21,6 +21,7 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import SaveRoundedIcon from "@mui/icons-material/SaveRounded";
 import { formatVnd } from "@/app/helpers/payroll-rules";
+import { resolveBranchRevenue } from "@/app/helpers/commission/revenue-source";
 import { MonthlyRevenueInput } from "@/types/hr";
 
 interface BranchRevenueDialogProps {
@@ -46,14 +47,23 @@ export function BranchRevenueDialog({
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
   const [search, setSearch] = useState<string>("");
-  const [branchRevenues, setBranchRevenues] = useState<Record<string, number>>(
-    initialRevenues?.branchRevenues ?? {}
+  const [branchRevenueInputs, setBranchRevenueInputs] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      branches.map((b) => [
+        b,
+        String(initialRevenues ? resolveBranchRevenue(b, initialRevenues) : 0),
+      ])
+    )
   );
   const [companyOverride, setCompanyOverride] = useState<string>(
     initialRevenues?.companyTotalRevenueOverride !== null &&
       initialRevenues?.companyTotalRevenueOverride !== undefined
       ? String(initialRevenues.companyTotalRevenueOverride)
       : ""
+  );
+
+  const branchRevenues = Object.fromEntries(
+    branches.map((b) => [b, Math.max(0, Math.round(Number(branchRevenueInputs[b] ?? 0)) || 0)])
   );
 
   const filteredBranches = branches.filter((b) =>
@@ -161,6 +171,7 @@ export function BranchRevenueDialog({
                 <Stack spacing={1.25}>
                   {filteredBranches.map((branch) => {
                     const val = branchRevenues[branch] ?? 0;
+                    const rawInputVal = branchRevenueInputs[branch] ?? String(val);
                     return (
                       <Stack
                         key={branch}
@@ -188,11 +199,11 @@ export function BranchRevenueDialog({
                         <TextField
                           size="small"
                           type="number"
-                          value={val}
+                          value={rawInputVal}
                           onChange={(e) =>
-                            setBranchRevenues((prev) => ({
+                            setBranchRevenueInputs((prev) => ({
                               ...prev,
-                              [branch]: Math.max(0, Math.round(Number(e.target.value))),
+                              [branch]: e.target.value,
                             }))
                           }
                           sx={{ width: { xs: "100%", sm: 220 }, bgcolor: "background.paper" }}

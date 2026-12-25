@@ -2,9 +2,10 @@ import { sql } from "@/lib/db";
 import { calculateMonthlyCommissions } from "@/app/helpers/commission/calculate-commission";
 import { normalizeLookupKey } from "@/app/helpers/commission/guards-and-rounding";
 import {
-  mapCommissionRuleRow,
-  recordPayrollAuditLog,
-} from "@/app/helpers/payroll-audit.server";
+  getStandardWorkDaysForMonth,
+  isEmployeeResignedForPeriod,
+} from "@/app/helpers/payroll-rules";
+import { recordPayrollAuditLog } from "@/app/helpers/payroll-audit.server";
 import {
   MonthlyRevenueInput,
   PayrollBackupRecord,
@@ -110,9 +111,31 @@ export async function restorePeriodBackup(params: {
         seniority_tiers_snapshot = ${JSON.stringify(s.seniority_tiers_snapshot ?? [])}::jsonb,
         policy_snapshot = ${JSON.stringify(s.policy_snapshot ?? {})}::jsonb,
         revenues_snapshot = ${JSON.stringify(s.revenues_snapshot ?? {})}::jsonb,
+        rounding_mode = ${String(s.rounding_mode ?? "EXACT_UNIT")},
+        commission_cutoff_date = ${s.commission_cutoff_date ? String(s.commission_cutoff_date) : null},
+        commission_payout_date = ${s.commission_payout_date ? String(s.commission_payout_date) : null},
+        seniority_cutoff_date = ${s.seniority_cutoff_date ? String(s.seniority_cutoff_date) : null},
+        seniority_payout_date = ${s.seniority_payout_date ? String(s.seniority_payout_date) : null},
+        is_skipped = ${Boolean(s.is_skipped)},
+        note = ${s.note ? String(s.note) : null},
         updated_at = NOW()
       WHERE month = ${params.month}
     `;
+  }
+
+  if (scope === "FULL_PAYOUT") {
+    const savedEmpIds = savedPayouts.map((p) => String(p.employee_id)).filter(Boolean);
+    if (savedEmpIds.length > 0) {
+      await sql`
+        DELETE FROM monthly_payroll_payouts
+        WHERE month = ${params.month} AND NOT (employee_id = ANY(${savedEmpIds}::uuid[]))
+      `;
+    } else {
+      await sql`
+        DELETE FROM monthly_payroll_payouts
+        WHERE month = ${params.month}
+      `;
+    }
   }
 
   for (const p of savedPayouts) {
@@ -144,25 +167,95 @@ export async function restorePeriodBackup(params: {
         WHERE month = ${params.month} AND employee_id = ${empId}::uuid
       `;
     } else {
+      const payStatus = p.payment_status === "PAID" ? "PAID" : "PENDING";
+      const paidAt = p.paid_at ? String(p.paid_at) : null;
+      const commStatus = p.commission_payment_status
+        ? String(p.commission_payment_status) === "PAID"
+          ? "PAID"
+          : "PENDING"
+        : payStatus;
+      const commPaidAt =
+        p.commission_paid_at !== undefined
+          ? p.commission_paid_at
+            ? String(p.commission_paid_at)
+            : null
+          : commStatus === "PAID"
+            ? paidAt
+            : null;
+      const senStatus = p.seniority_payment_status
+        ? String(p.seniority_payment_status) === "PAID"
+          ? "PAID"
+          : "PENDING"
+        : payStatus;
+      const senPaidAt =
+        p.seniority_paid_at !== undefined
+          ? p.seniority_paid_at
+            ? String(p.seniority_paid_at)
+            : null
+          : senStatus === "PAID"
+            ? paidAt
+            : null;
+
       await sql`
-        UPDATE monthly_payroll_payouts
-        SET
-          base_salary_snapshot = ${Number(p.base_salary_snapshot ?? 0)},
-          revenue_amount = ${Number(p.revenue_amount ?? 0)},
-          work_days = ${Number(p.work_days ?? 0)},
-          standard_work_days_snapshot = ${Number(p.standard_work_days_snapshot ?? 0)},
-          applied_commission_rule = ${p.applied_commission_rule ? JSON.stringify(p.applied_commission_rule) : null}::jsonb,
-          commission_amount = ${Number(p.commission_amount ?? 0)},
-          commission_explanation = ${p.commission_explanation ? String(p.commission_explanation) : null},
-          seniority_months = ${Number(p.seniority_months ?? 0)},
-          applied_seniority_tier = ${p.applied_seniority_tier ? JSON.stringify(p.applied_seniority_tier) : null}::jsonb,
-          seniority_bonus_amount = ${Number(p.seniority_bonus_amount ?? 0)},
-          total_payout_amount = ${Number(p.total_payout_amount ?? 0)},
-          payment_status = ${String(p.payment_status ?? "PENDING")},
-          paid_at = ${p.paid_at ? String(p.paid_at) : null},
-          payment_note = ${p.payment_note ? String(p.payment_note) : null},
+        INSERT INTO monthly_payroll_payouts (
+          month, employee_id, employee_code, employee_name, branch, position,
+          base_salary_snapshot, revenue_amount, work_days, standard_work_days_snapshot,
+          applied_commission_rule, commission_amount, commission_explanation,
+          seniority_months, applied_seniority_tier, seniority_bonus_amount,
+          total_payout_amount, payment_status, paid_at,
+          commission_payment_status, commission_paid_at,
+          seniority_payment_status, seniority_paid_at, payment_note
+        ) VALUES (
+          ${params.month},
+          ${empId}::uuid,
+          ${String(p.employee_code ?? "")},
+          ${String(p.employee_name ?? "")},
+          ${p.branch ? String(p.branch) : null},
+          ${String(p.position ?? "")},
+          ${Number(p.base_salary_snapshot ?? 0)},
+          ${Number(p.revenue_amount ?? 0)},
+          ${Number(p.work_days ?? 0)},
+          ${Number(p.standard_work_days_snapshot ?? 0)},
+          ${p.applied_commission_rule ? JSON.stringify(p.applied_commission_rule) : null}::jsonb,
+          ${Number(p.commission_amount ?? 0)},
+          ${p.commission_explanation ? String(p.commission_explanation) : null},
+          ${Number(p.seniority_months ?? 0)},
+          ${p.applied_seniority_tier ? JSON.stringify(p.applied_seniority_tier) : null}::jsonb,
+          ${Number(p.seniority_bonus_amount ?? 0)},
+          ${Number(p.total_payout_amount ?? 0)},
+          ${payStatus},
+          ${paidAt},
+          ${commStatus},
+          ${commPaidAt},
+          ${senStatus},
+          ${senPaidAt},
+          ${p.payment_note ? String(p.payment_note) : null}
+        )
+        ON CONFLICT (month, employee_id)
+        DO UPDATE SET
+          employee_code = EXCLUDED.employee_code,
+          employee_name = EXCLUDED.employee_name,
+          branch = EXCLUDED.branch,
+          position = EXCLUDED.position,
+          base_salary_snapshot = EXCLUDED.base_salary_snapshot,
+          revenue_amount = EXCLUDED.revenue_amount,
+          work_days = EXCLUDED.work_days,
+          standard_work_days_snapshot = EXCLUDED.standard_work_days_snapshot,
+          applied_commission_rule = EXCLUDED.applied_commission_rule,
+          commission_amount = EXCLUDED.commission_amount,
+          commission_explanation = EXCLUDED.commission_explanation,
+          seniority_months = EXCLUDED.seniority_months,
+          applied_seniority_tier = EXCLUDED.applied_seniority_tier,
+          seniority_bonus_amount = EXCLUDED.seniority_bonus_amount,
+          total_payout_amount = EXCLUDED.total_payout_amount,
+          payment_status = EXCLUDED.payment_status,
+          paid_at = EXCLUDED.paid_at,
+          commission_payment_status = EXCLUDED.commission_payment_status,
+          commission_paid_at = EXCLUDED.commission_paid_at,
+          seniority_payment_status = EXCLUDED.seniority_payment_status,
+          seniority_paid_at = EXCLUDED.seniority_paid_at,
+          payment_note = EXCLUDED.payment_note,
           updated_at = NOW()
-        WHERE month = ${params.month} AND employee_id = ${empId}::uuid
       `;
     }
   }
@@ -193,11 +286,11 @@ export async function recalculateMonthCommissions(
 ): Promise<{ standardWorkDays: number; warnings: string[] }> {
   const [payoutRows, empRows] = await Promise.all([
     sql`SELECT * FROM monthly_payroll_payouts WHERE month = ${month}`,
-    sql`SELECT id, branch, is_resigned, leave_date FROM employees`,
+    sql`SELECT id, branch, join_date, rejoin_date, leave_date, is_resigned FROM employees`,
   ]);
 
   if (payoutRows.length === 0) {
-    return { standardWorkDays: 26, warnings: [] };
+    return { standardWorkDays: getStandardWorkDaysForMonth(month), warnings: [] };
   }
 
   const empMap = new Map<string, Record<string, unknown>>();
@@ -215,6 +308,8 @@ export async function recalculateMonthCommissions(
     branchRevenues: {},
   };
 
+  const resignedEmpIds = new Set<string>();
+
   const output = calculateMonthlyCommissions({
     yearMonth: month,
     rules: snapshot.commissionRules,
@@ -224,14 +319,33 @@ export async function recalculateMonthCommissions(
       const empId = String(p.employee_id);
       const emp = empMap.get(empId);
       const branch = p.branch ? String(p.branch) : emp?.branch ? String(emp.branch) : null;
+      const resignedInPeriod = emp
+        ? isEmployeeResignedForPeriod(
+            {
+              isResigned: Boolean(emp.is_resigned),
+              leaveDate: emp.leave_date ? String(emp.leave_date) : null,
+              rejoinDate: emp.rejoin_date ? String(emp.rejoin_date) : null,
+            },
+            month
+          )
+        : false;
+
+      if (resignedInPeriod) {
+        resignedEmpIds.add(empId);
+      }
+
       return {
         employeeId: empId,
         employeeCode: String(p.employee_code),
         fullName: String(p.employee_name),
         position: String(p.position),
         branch,
-        actualWorkDays: Number(p.work_days ?? 0),
+        actualWorkDays: resignedInPeriod ? 0 : Number(p.work_days ?? 0),
         individualRevenue: Number(p.revenue_amount ?? 0),
+        isEligible: !resignedInPeriod,
+        ineligibleReason: resignedInPeriod
+          ? "Nhân viên đã nghỉ việc — không tính công chuẩn và hoa hồng"
+          : undefined,
       };
     }),
   });
@@ -243,19 +357,25 @@ export async function recalculateMonthCommissions(
     const res = resultByEmpId.get(empId);
     if (!res) continue;
 
-    const matchedRule =
-      (res.appliedRuleId ? ruleById.get(res.appliedRuleId) : null) ??
-      ruleByPos.get(normalizeLookupKey(String(p.position))) ??
-      (p.applied_commission_rule ? mapCommissionRuleRow(p.applied_commission_rule) : null);
+    const isResignedEmp = resignedEmpIds.has(empId);
+    const matchedRule = isResignedEmp
+      ? null
+      : res.appliedRuleId
+        ? (ruleById.get(res.appliedRuleId) ??
+          ruleByPos.get(normalizeLookupKey(String(p.position))) ??
+          null)
+        : null;
 
     const seniorityBonus = Number(p.seniority_bonus_amount ?? 0);
-    const totalPayout = res.commissionAmount + seniorityBonus;
+    const commissionAmount = isResignedEmp ? 0 : res.commissionAmount;
+    const totalPayout = commissionAmount + seniorityBonus;
 
     await sql`
       UPDATE monthly_payroll_payouts
       SET
+        work_days = ${isResignedEmp ? 0 : Number(p.work_days ?? 0)},
         applied_commission_rule = ${matchedRule ? JSON.stringify(matchedRule) : null}::jsonb,
-        commission_amount = ${res.commissionAmount},
+        commission_amount = ${commissionAmount},
         commission_explanation = ${res.explanation},
         standard_work_days_snapshot = ${output.standardWorkDays},
         total_payout_amount = ${totalPayout},

@@ -103,21 +103,6 @@ export function EmployeeHistoryLogCard({
       </Stack>
 
       {log.reason && (
-        <Typography 
-          variant="caption"
-          color="text.secondary"
-          sx={{
-            display: "block",
-            mb: displayKeys.length > 0 ? 1.25 : 0,
-            fontStyle: "-moz-initial",
-
-          }}
-        >
-          
-        </Typography>
-      )}
-
-      {log.reason && (
         <Typography
           variant="caption"
           color="text.secondary"

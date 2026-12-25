@@ -36,10 +36,14 @@ export default function RequestTable({
 }: RequestTableProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const handleCopyStk = (req: BankingRequest) => {
-    navigator.clipboard.writeText(req.stk);
-    setCopiedId(req.id);
-    setTimeout(() => setCopiedId(null), 1200);
+  const handleCopyStk = async (req: BankingRequest) => {
+    try {
+      await navigator.clipboard.writeText(req.stk);
+      setCopiedId(req.id);
+      setTimeout(() => setCopiedId(null), 1200);
+    } catch {
+      // Clipboard permission denied or unavailable
+    }
   };
 
   return (

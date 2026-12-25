@@ -33,6 +33,10 @@ import {
 } from "@mui/material";
 import UploadFileRoundedIcon from "@mui/icons-material/UploadFileRounded";
 import { DEFAULT_PAGE_SIZE, formatVnd } from "@/app/helpers/payroll-rules";
+import {
+  cleanBankAccount,
+  parseCurrencyNumber,
+} from "@/app/helpers/excel-normalizer";
 
 export type SalaryImportDuplicateMode = "SKIP_DUPLICATES" | "OVERWRITE_DUPLICATES";
 
@@ -114,9 +118,10 @@ export function SalaryQrImportDialog({
 
     try {
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: "array" });
+      const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
       const rawJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, {
+        raw: false,
         defval: "",
       });
 
@@ -158,15 +163,15 @@ export function SalaryQrImportDialog({
         ]);
         const rawNote = findColumnValue(item, ["Ghi chú", "note"]);
 
-        const numericSalary = Number(String(rawSalary ?? 0).replace(/[^\d.-]/g, ""));
+        const numericSalary = parseCurrencyNumber(rawSalary);
 
         parsed.push({
           employeeCode: code,
           employeeName: String(rawName ?? "").trim() || undefined,
           bankName: String(rawBank ?? "").trim() || undefined,
-          bankAccountNumber: String(rawStk ?? "").trim() || undefined,
+          bankAccountNumber: cleanBankAccount(rawStk) || undefined,
           salaryAmount: Number.isFinite(numericSalary)
-            ? Math.max(0, Math.round(numericSalary))
+            ? Math.max(0, numericSalary)
             : 0,
           note: String(rawNote ?? "").trim() || undefined,
         });
@@ -227,10 +232,17 @@ export function SalaryQrImportDialog({
   });
   const targetCount = rowsToSubmit.length;
 
+  const handleCloseDialog = () => {
+    setRows([]);
+    setParseError(null);
+    setPage(0);
+    onClose();
+  };
+
   return (
     <Dialog
       open={open}
-      onClose={submitting ? undefined : onClose}
+      onClose={submitting ? undefined : handleCloseDialog}
       maxWidth="md"
       fullWidth
       fullScreen={isMobile}
@@ -258,7 +270,10 @@ export function SalaryQrImportDialog({
                 hidden
                 type="file"
                 accept=".xlsx,.xls,.csv"
-                onChange={(e) => void handleFileChange(e.target.files?.[0])}
+                onChange={(e) => {
+                  void handleFileChange(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
               />
             </Button>
           </Box>
@@ -430,7 +445,7 @@ export function SalaryQrImportDialog({
         </Stack>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={onClose} disabled={submitting} color="inherit" size="small">
+        <Button onClick={handleCloseDialog} disabled={submitting} color="inherit" size="small">
           Hủy
         </Button>
         <Button

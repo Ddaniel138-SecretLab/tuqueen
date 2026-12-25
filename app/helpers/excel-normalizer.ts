@@ -24,13 +24,47 @@ export function cleanBankAccount(value: unknown): string {
 }
 
 export function parseCurrencyNumber(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return Math.round(value);
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? Math.round(value) : NaN;
   }
   const raw = cleanCellString(value);
   if (!raw) return NaN;
-  const digitsOnly = raw.replace(/[^\d.-]/g, "");
-  const parsed = Number(digitsOnly);
+
+  // Strip currency text & whitespace while keeping digits, signs, dots, commas
+  let cleaned = raw.replace(/[^\d.,-]/g, "");
+  if (!cleaned || cleaned === "-" || cleaned === "." || cleaned === ",") {
+    return NaN;
+  }
+
+  const hasDot = cleaned.includes(".");
+  const hasComma = cleaned.includes(",");
+
+  if (hasDot && hasComma) {
+    // Whichever separator appears last is the decimal separator (e.g. 10.000.000,5 vs 10,000,000.5)
+    const lastDot = cleaned.lastIndexOf(".");
+    const lastComma = cleaned.lastIndexOf(",");
+    if (lastComma > lastDot) {
+      cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      cleaned = cleaned.replace(/,/g, "");
+    }
+  } else if (hasDot) {
+    // Treat dots as thousands separators if formatted as 1.000 / 10.000.000 or multiple dots
+    const dotCount = (cleaned.match(/\./g) || []).length;
+    if (dotCount > 1 || /^-?\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+      cleaned = cleaned.replace(/\./g, "");
+    }
+  } else if (hasComma) {
+    // Treat commas as thousands separators if formatted as 1,000 / 10,000,000 or multiple commas
+    const commaCount = (cleaned.match(/,/g) || []).length;
+    if (commaCount > 1 || /^-?\d{1,3}(,\d{3})+$/.test(cleaned)) {
+      cleaned = cleaned.replace(/,/g, "");
+    } else {
+      cleaned = cleaned.replace(",", ".");
+    }
+  }
+
+  const parsed = Number(cleaned);
   return Number.isFinite(parsed) ? Math.round(parsed) : NaN;
 }
 
@@ -60,17 +94,30 @@ export function parseFlexibleDateToIso(value: unknown): string | null {
   const raw = cleanCellString(value);
   if (!raw) return null;
 
-  // ISO format YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-    return raw;
+  // ISO format YYYY-MM-DD or YYYY/MM/DD
+  const ymdMatch = raw.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (ymdMatch) {
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    const check = new Date(year, month - 1, day);
+    if (
+      check.getFullYear() === year &&
+      check.getMonth() === month - 1 &&
+      check.getDate() === day
+    ) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+    return null;
   }
 
-  // Vietnamese format DD/MM/YYYY or DD-MM-YYYY
-  const dmyMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  // Vietnamese format DD/MM/YYYY, DD-MM-YYYY, or DD/MM/YY
+  const dmyMatch = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2}|\d{4})$/);
   if (dmyMatch) {
     const day = Number(dmyMatch[1]);
     const month = Number(dmyMatch[2]);
-    const year = Number(dmyMatch[3]);
+    const rawYear = Number(dmyMatch[3]);
+    const year = dmyMatch[3].length === 2 ? (rawYear >= 70 ? 1900 + rawYear : 2000 + rawYear) : rawYear;
     const check = new Date(year, month - 1, day);
     if (
       check.getFullYear() === year &&

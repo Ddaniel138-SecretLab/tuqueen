@@ -28,6 +28,11 @@ import {
     getCalendarDaysForYearMonth,
     getStandardWorkDaysForMonth,
 } from "@/app/helpers/payroll-rules";
+import { MAX_VALID_WORK_DAYS } from "@/app/helpers/commission/constants";
+import {
+    parseCurrencyNumber,
+    parseWorkdaysNumber,
+} from "@/app/helpers/excel-normalizer";
 import { ExcelPayoutImportRow } from "@/types/hr";
 import { PayrollConfirmDialog } from "../payroll-rules/PayrollConfirmDialog";
 
@@ -57,6 +62,14 @@ export function ExcelWorkdaysImportDialog({
     const calendarDays = getCalendarDaysForYearMonth(month);
     const standardWorkDays = getStandardWorkDaysForMonth(month);
 
+    const handleCloseDialog = () => {
+        setRows([]);
+        setParseError(null);
+        setClampedWarningCount(0);
+        setPage(0);
+        onClose();
+    };
+
     const handleFileChange = async (file: File | undefined) => {
         if (!file) return;
         setParseError(null);
@@ -65,9 +78,10 @@ export function ExcelWorkdaysImportDialog({
 
         try {
             const buffer = await file.arrayBuffer();
-            const workbook = XLSX.read(buffer, { type: "array" });
+            const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
             const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
             const rawJson = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, {
+                raw: false,
                 defval: "",
             });
 
@@ -76,37 +90,39 @@ export function ExcelWorkdaysImportDialog({
 
             for (const item of rawJson) {
                 const code = String(
-                    item["Mã NV"] ?? item["employeeCode"] ?? item["MaNV"] ?? ""
+                    item["Mã NV"] ?? item["Mã"] ?? item["employeeCode"] ?? item["MaNV"] ?? ""
                 ).trim();
                 if (!code) continue;
 
                 const name = String(
-                    item["Họ tên"] ?? item["employeeName"] ?? item["HoTen"] ?? ""
+                    item["Họ tên"] ?? item["Nhân viên"] ?? item["employeeName"] ?? item["HoTen"] ?? ""
                 ).trim();
 
-                const rawRevenue = Number(
-                    String(item["Doanh thu"] ?? item["revenueAmount"] ?? item["DoanhThu"] ?? 0).replace(
-                        /[^\d.-]/g,
-                        ""
-                    )
-                );
+                const rawRevenueVal =
+                    item["Doanh thu"] ?? item["revenueAmount"] ?? item["DoanhThu"] ?? 0;
+                const parsedRevenue = parseCurrencyNumber(rawRevenueVal);
 
                 const rawWorkCell = item["Số ngày công"] ?? item["Ngày công"] ?? item["workDays"];
                 const hasWorkValue = String(rawWorkCell ?? "").trim() !== "";
-                const parsedWork = Number(String(rawWorkCell ?? "").replace(/,/g, "."));
+                const parsedWork = parseWorkdaysNumber(rawWorkCell);
 
                 let safeWorkDays = standardWorkDays;
                 if (hasWorkValue && Number.isFinite(parsedWork)) {
-                    if (parsedWork < 0 || parsedWork > calendarDays) {
+                    if (parsedWork < 0 || parsedWork > MAX_VALID_WORK_DAYS) {
                         clampedCount += 1;
                     }
-                    safeWorkDays = Math.min(calendarDays, Math.max(0, Number(parsedWork.toFixed(2))));
+                    safeWorkDays = Math.min(
+                        MAX_VALID_WORK_DAYS,
+                        Math.max(0, Number(parsedWork.toFixed(2)))
+                    );
                 }
 
                 parsed.push({
                     employeeCode: code,
                     employeeName: name || undefined,
-                    revenueAmount: Number.isFinite(rawRevenue) ? Math.max(0, Math.round(rawRevenue)) : 0,
+                    revenueAmount: Number.isFinite(parsedRevenue)
+                        ? Math.max(0, parsedRevenue)
+                        : 0,
                     workDays: safeWorkDays,
                 });
             }
@@ -137,7 +153,7 @@ export function ExcelWorkdaysImportDialog({
         <>
             <Dialog
                 open={open}
-                onClose={submitting ? undefined : onClose}
+                onClose={submitting ? undefined : handleCloseDialog}
                 maxWidth="md"
                 fullWidth
                 slotProps={{ paper: { sx: { borderRadius: 3 } } }}
@@ -197,8 +213,8 @@ export function ExcelWorkdaysImportDialog({
                         {clampedWarningCount > 0 && (
                             <Alert severity="warning">
                                 Có {clampedWarningCount} dòng có số ngày công nhỏ hơn 0 hoặc lớn hơn{" "}
-                                {calendarDays} ngày (tổng số ngày của tháng {month}) đã được giới hạn về khoảng
-                                hợp lệ [0 – {calendarDays}].
+                                {MAX_VALID_WORK_DAYS} ngày (trần hỗ trợ tăng ca) đã được giới hạn về
+                                khoảng hợp lệ [0 – {MAX_VALID_WORK_DAYS}].
                             </Alert>
                         )}
 
@@ -256,7 +272,7 @@ export function ExcelWorkdaysImportDialog({
                     </Stack>
                 </DialogContent>
                 <DialogActions sx={{ px: 3, pb: 2 }}>
-                    <Button onClick={onClose} disabled={submitting} color="inherit" size="small">
+                    <Button onClick={handleCloseDialog} disabled={submitting} color="inherit" size="small">
                         Đóng
                     </Button>
                     <Button

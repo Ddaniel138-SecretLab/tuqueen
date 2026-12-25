@@ -216,6 +216,10 @@ export async function ensurePayrollRulesSchema() {
       total_payout_amount BIGINT NOT NULL DEFAULT 0,
       payment_status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
       paid_at TIMESTAMPTZ,
+      commission_payment_status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
+      commission_paid_at TIMESTAMPTZ,
+      seniority_payment_status VARCHAR(24) NOT NULL DEFAULT 'PENDING',
+      seniority_paid_at TIMESTAMPTZ,
       payment_note TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -227,6 +231,22 @@ export async function ensurePayrollRulesSchema() {
   await sql`ALTER TABLE monthly_payroll_payouts ADD COLUMN IF NOT EXISTS work_days NUMERIC(5, 2) NOT NULL DEFAULT 0`;
   await sql`ALTER TABLE monthly_payroll_payouts ADD COLUMN IF NOT EXISTS standard_work_days_snapshot NUMERIC(5, 2) NOT NULL DEFAULT 0`;
   await sql`ALTER TABLE monthly_payroll_payouts ADD COLUMN IF NOT EXISTS commission_explanation TEXT`;
+  await sql`ALTER TABLE monthly_payroll_payouts ADD COLUMN IF NOT EXISTS commission_payment_status VARCHAR(24) NOT NULL DEFAULT 'PENDING'`;
+  await sql`ALTER TABLE monthly_payroll_payouts ADD COLUMN IF NOT EXISTS commission_paid_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE monthly_payroll_payouts ADD COLUMN IF NOT EXISTS seniority_payment_status VARCHAR(24) NOT NULL DEFAULT 'PENDING'`;
+  await sql`ALTER TABLE monthly_payroll_payouts ADD COLUMN IF NOT EXISTS seniority_paid_at TIMESTAMPTZ`;
+
+  await sql`
+    UPDATE monthly_payroll_payouts
+    SET
+      commission_payment_status = 'PAID',
+      commission_paid_at = COALESCE(commission_paid_at, paid_at),
+      seniority_payment_status = 'PAID',
+      seniority_paid_at = COALESCE(seniority_paid_at, paid_at)
+    WHERE payment_status = 'PAID'
+      AND commission_payment_status = 'PENDING'
+      AND seniority_payment_status = 'PENDING'
+  `;
 
   await sql`
     CREATE INDEX IF NOT EXISTS idx_monthly_payroll_payouts_month

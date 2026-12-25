@@ -18,6 +18,7 @@ import {
   Typography,
 } from "@mui/material";
 import { resolveUserErrorMessage } from "@/app/helpers/api-error";
+import { DEFAULT_PAYROLL_POLICY } from "@/app/helpers/payroll-rules";
 import { useEmployees } from "@/app/hooks/employees/useEmployees";
 import { useEmployeeImportDiff } from "@/app/hooks/excel/useEmployeeImportDiff";
 import { usePersistentTableAlert } from "@/app/hooks/feedback/usePersistentTableAlert";
@@ -30,7 +31,7 @@ import { EmployeeImportDiffDialog } from "@/components/employees/EmployeeImportD
 import { EmployeeSoftDeleteDialog } from "@/components/employees/EmployeeSoftDeleteDialog";
 import { EmployeeTable } from "@/components/employees/EmployeeTable";
 import { EmployeeToolbar } from "@/components/employees/EmployeeToolbar";
-import { Employee, EmployeeStatusFilter, EmployeeUpsertPayload } from "@/types/hr";
+import { Employee, EmployeeStatusFilter, EmployeeUpsertPayload, PayrollPolicySettings } from "@/types/hr";
 
 export default function EmployeesPage() {
   const {
@@ -78,6 +79,24 @@ export default function EmployeesPage() {
 
   const [formOpen, setFormOpen] = useState<boolean>(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [payrollPolicy, setPayrollPolicy] = useState<PayrollPolicySettings>(DEFAULT_PAYROLL_POLICY);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/payroll-rules", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.policy) {
+          setPayrollPolicy(data.policy as PayrollPolicySettings);
+        }
+      })
+      .catch(() => {
+        // Fallback silently to DEFAULT_PAYROLL_POLICY
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -283,6 +302,7 @@ export default function EmployeesPage() {
         <>
           <EmployeeTable
             employees={employees}
+            policy={payrollPolicy}
             onEdit={(emp: Employee) => {
               setEditingEmployee(emp);
               setFormOpen(true);

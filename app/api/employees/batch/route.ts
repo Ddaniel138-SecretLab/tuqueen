@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureEmployeesSchema, mapEmployeeRow, sql } from "@/lib/db";
-import { recordEmployeeAuditLog } from "@/lib/employee-audit";
+import { computeChangedEmployeeFields } from "@/lib/employee-audit";
 import { Employee, EmployeeUpsertPayload } from "@/types/hr";
 
 interface BatchImportRequestBody {
@@ -44,116 +44,249 @@ export async function POST(req: NextRequest) {
 
     const previousSnapshots: Employee[] = [];
     const insertedIds: string[] = [];
+    const seenBatchCodes = new Set<string>();
     let insertedCount = 0;
     let updatedCount = 0;
+
+    type PendingOp =
+      | {
+          kind: "UPDATE";
+          id: string;
+          isResigned: boolean;
+          prevEmployee: Employee;
+          afterEmployee: Employee;
+          changedFields: string[];
+          reason: string;
+        }
+      | {
+          kind: "INSERT";
+          id: string;
+          code: string;
+          isResigned: boolean;
+          afterEmployee: Employee;
+          changedFields: string[];
+          reason: string;
+        };
+
+    const operations: PendingOp[] = [];
 
     for (const item of incomingList) {
       const code = (item.employeeCode || "").trim().toUpperCase();
       if (!code || !item.fullName?.trim() || !item.position?.trim() || !item.joinDate) {
         continue;
       }
+      if (seenBatchCodes.has(code)) {
+        continue;
+      }
+      seenBatchCodes.add(code);
 
       const prevEmployee = existingByCode.get(code) ?? null;
-      if (prevEmployee) {
-        previousSnapshots.push(prevEmployee);
-      }
-
+      const baseSalary = Math.round(Number(item.baseSalary || 0));
+      const bankName = (item.bankName || "").trim();
+      const bankAccountNumber = (item.bankAccountNumber || "").trim();
       const isResigned = Boolean(
         item.leaveDate && (!item.rejoinDate || item.leaveDate >= item.rejoinDate)
       );
 
       if (prevEmployee) {
-        const updatedRows = await sql`
-          UPDATE employees
-          SET
-            full_name = ${item.fullName.trim()},
-            email = ${item.email || null},
-            phone = ${item.phone || null},
-            branch = ${item.branch || null},
-            department = ${item.department || null},
-            position = ${item.position.trim()},
-            level = ${item.level || null},
-            join_date = ${item.joinDate},
-            branch_join_date = ${item.branchJoinDate || null},
-            official_join_date = ${item.officialJoinDate || null},
-            base_salary = ${Math.round(Number(item.baseSalary || 0))},
-            bank_name = ${item.bankName.trim()},
-            bank_account_number = ${item.bankAccountNumber.trim()},
-            leave_date = ${item.leaveDate || null},
-            rejoin_date = ${item.rejoinDate || null},
-            leave_reason = ${item.leaveReason || null},
-            is_resigned = ${isResigned},
-            updated_at = NOW()
-          WHERE id = ${prevEmployee.id}::uuid
-          RETURNING *
-        `;
-        const afterEmployee = mapEmployeeRow(updatedRows[0]);
+        previousSnapshots.push(prevEmployee);
+        const afterEmployee: Employee = {
+          id: prevEmployee.id,
+          employeeCode: prevEmployee.employeeCode,
+          fullName: item.fullName.trim(),
+          email: item.email || null,
+          phone: item.phone || null,
+          branch: item.branch || null,
+          department: item.department || null,
+          position: item.position.trim(),
+          level: item.level || null,
+          joinDate: item.joinDate,
+          branchJoinDate: item.branchJoinDate || null,
+          officialJoinDate: item.officialJoinDate || null,
+          baseSalary,
+          bankName,
+          bankAccountNumber,
+          leaveDate: item.leaveDate || null,
+          rejoinDate: item.rejoinDate || null,
+          leaveReason: item.leaveReason || null,
+          isResigned,
+        };
+        const changedFields = computeChangedEmployeeFields(prevEmployee, afterEmployee);
         updatedCount += 1;
-
-        await recordEmployeeAuditLog({
-          employeeId: afterEmployee.id,
-          employeeCode: afterEmployee.employeeCode,
-          fullName: afterEmployee.fullName,
-          action: "BATCH_IMPORT",
+        operations.push({
+          kind: "UPDATE",
+          id: prevEmployee.id,
+          isResigned,
+          prevEmployee,
+          afterEmployee,
+          changedFields,
           reason: body.fileName
             ? `Import file Excel: ${body.fileName}`
             : "Import danh sách nhân viên từ Excel",
-          beforeData: prevEmployee,
-          afterData: afterEmployee,
         });
       } else {
-        const insertedRows = await sql`
-          INSERT INTO employees (
-            employee_code, full_name, email, phone, branch, department, position, level,
-            join_date, branch_join_date, official_join_date, base_salary,
-            bank_name, bank_account_number, leave_date, rejoin_date, leave_reason, is_resigned
-          ) VALUES (
-            ${code}, ${item.fullName.trim()}, ${item.email || null}, ${item.phone || null},
-            ${item.branch || null}, ${item.department || null}, ${item.position.trim()}, ${item.level || null},
-            ${item.joinDate}, ${item.branchJoinDate || null}, ${item.officialJoinDate || null},
-            ${Math.round(Number(item.baseSalary || 0))}, ${item.bankName.trim()},
-            ${item.bankAccountNumber.trim()}, ${item.leaveDate || null}, ${item.rejoinDate || null},
-            ${item.leaveReason || null}, ${isResigned}
-          )
-          RETURNING *
-        `;
-        const createdEmployee = mapEmployeeRow(insertedRows[0]);
+        const newId = crypto.randomUUID();
+        const afterEmployee: Employee = {
+          id: newId,
+          employeeCode: code,
+          fullName: item.fullName.trim(),
+          email: item.email || null,
+          phone: item.phone || null,
+          branch: item.branch || null,
+          department: item.department || null,
+          position: item.position.trim(),
+          level: item.level || null,
+          joinDate: item.joinDate,
+          branchJoinDate: item.branchJoinDate || null,
+          officialJoinDate: item.officialJoinDate || null,
+          baseSalary,
+          bankName,
+          bankAccountNumber,
+          leaveDate: item.leaveDate || null,
+          rejoinDate: item.rejoinDate || null,
+          leaveReason: item.leaveReason || null,
+          isResigned,
+        };
+        const changedFields = computeChangedEmployeeFields(null, afterEmployee);
         insertedCount += 1;
-        insertedIds.push(createdEmployee.id);
-
-        await recordEmployeeAuditLog({
-          employeeId: createdEmployee.id,
-          employeeCode: createdEmployee.employeeCode,
-          fullName: createdEmployee.fullName,
-          action: "BATCH_IMPORT",
+        insertedIds.push(newId);
+        operations.push({
+          kind: "INSERT",
+          id: newId,
+          code,
+          isResigned,
+          afterEmployee,
+          changedFields,
           reason: body.fileName
             ? `Thêm mới từ file Excel: ${body.fileName}`
             : "Thêm mới nhân viên từ Excel",
-          beforeData: null,
-          afterData: createdEmployee,
         });
       }
     }
 
-    const batchRows = await sql`
-      INSERT INTO employee_import_batches (
-        file_name,
-        inserted_count,
-        updated_count,
-        inserted_ids,
-        previous_snapshots
-      ) VALUES (
-        ${body.fileName || null},
-        ${insertedCount},
-        ${updatedCount},
-        ${JSON.stringify(insertedIds)}::jsonb,
-        ${JSON.stringify(previousSnapshots)}::jsonb
-      )
-      RETURNING *
-    `;
+    if (operations.length === 0) {
+      return NextResponse.json(
+        { error: "Không có dữ liệu nhân viên hợp lệ để import.", debug: "No valid operations" },
+        { status: 400 }
+      );
+    }
+
+    const batchId = crypto.randomUUID();
+
+    await sql.transaction((txn) => {
+      const queries = operations.flatMap((op) => {
+        if (op.kind === "UPDATE") {
+          return [
+            txn`
+              UPDATE employees
+              SET
+                full_name = ${op.afterEmployee.fullName},
+                email = ${op.afterEmployee.email},
+                phone = ${op.afterEmployee.phone},
+                branch = ${op.afterEmployee.branch},
+                department = ${op.afterEmployee.department},
+                position = ${op.afterEmployee.position},
+                level = ${op.afterEmployee.level},
+                join_date = ${op.afterEmployee.joinDate},
+                branch_join_date = ${op.afterEmployee.branchJoinDate},
+                official_join_date = ${op.afterEmployee.officialJoinDate},
+                base_salary = ${op.afterEmployee.baseSalary},
+                bank_name = ${op.afterEmployee.bankName},
+                bank_account_number = ${op.afterEmployee.bankAccountNumber},
+                leave_date = ${op.afterEmployee.leaveDate},
+                rejoin_date = ${op.afterEmployee.rejoinDate},
+                leave_reason = ${op.afterEmployee.leaveReason},
+                is_resigned = ${op.isResigned},
+                updated_at = NOW()
+              WHERE id = ${op.id}::uuid
+            `,
+            txn`
+              INSERT INTO employee_audit_logs (
+                employee_id, employee_code, full_name, action, reason,
+                changed_fields, before_data, after_data
+              ) VALUES (
+                ${op.afterEmployee.id}::uuid,
+                ${op.afterEmployee.employeeCode},
+                ${op.afterEmployee.fullName},
+                'BATCH_IMPORT',
+                ${op.reason},
+                ${JSON.stringify(op.changedFields)}::jsonb,
+                ${JSON.stringify(op.prevEmployee)}::jsonb,
+                ${JSON.stringify(op.afterEmployee)}::jsonb
+              )
+            `,
+          ];
+        }
+
+        return [
+          txn`
+            INSERT INTO employees (
+              id, employee_code, full_name, email, phone, branch, department, position, level,
+              join_date, branch_join_date, official_join_date, base_salary,
+              bank_name, bank_account_number, leave_date, rejoin_date, leave_reason, is_resigned
+            ) VALUES (
+              ${op.id}::uuid,
+              ${op.code},
+              ${op.afterEmployee.fullName},
+              ${op.afterEmployee.email},
+              ${op.afterEmployee.phone},
+              ${op.afterEmployee.branch},
+              ${op.afterEmployee.department},
+              ${op.afterEmployee.position},
+              ${op.afterEmployee.level},
+              ${op.afterEmployee.joinDate},
+              ${op.afterEmployee.branchJoinDate},
+              ${op.afterEmployee.officialJoinDate},
+              ${op.afterEmployee.baseSalary},
+              ${op.afterEmployee.bankName},
+              ${op.afterEmployee.bankAccountNumber},
+              ${op.afterEmployee.leaveDate},
+              ${op.afterEmployee.rejoinDate},
+              ${op.afterEmployee.leaveReason},
+              ${op.isResigned}
+            )
+          `,
+          txn`
+            INSERT INTO employee_audit_logs (
+              employee_id, employee_code, full_name, action, reason,
+              changed_fields, before_data, after_data
+            ) VALUES (
+              ${op.afterEmployee.id}::uuid,
+              ${op.afterEmployee.employeeCode},
+              ${op.afterEmployee.fullName},
+              'BATCH_IMPORT',
+              ${op.reason},
+              ${JSON.stringify(op.changedFields)}::jsonb,
+              NULL,
+              ${JSON.stringify(op.afterEmployee)}::jsonb
+            )
+          `,
+        ];
+      });
+
+      queries.push(txn`
+        INSERT INTO employee_import_batches (
+          id,
+          file_name,
+          inserted_count,
+          updated_count,
+          inserted_ids,
+          previous_snapshots
+        ) VALUES (
+          ${batchId}::uuid,
+          ${body.fileName || null},
+          ${insertedCount},
+          ${updatedCount},
+          ${JSON.stringify(insertedIds)}::jsonb,
+          ${JSON.stringify(previousSnapshots)}::jsonb
+        )
+      `);
+
+      return queries;
+    });
 
     return NextResponse.json({
-      batchId: String(batchRows[0].id),
+      batchId,
       insertedCount,
       updatedCount,
     });

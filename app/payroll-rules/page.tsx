@@ -80,10 +80,6 @@ export default function PayrollRulesPage() {
         void fetchAll(selectedMonth);
     }, [fetchAll, selectedMonth]);
 
-    useEffect(() => {
-        void fetchAll(selectedMonth);
-    }, [fetchAll, selectedMonth]);
-
     const runMutation = async (fn: () => Promise<void>, successMessage: string) => {
         if (submitting) return;
         try {

@@ -46,17 +46,19 @@ export default function PayrollPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [calcWarnings, setCalcWarnings] = useState<string[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const fetchAll = useCallback(async (targetMonth: string) => {
+  const fetchAll = useCallback(async (targetMonth: string, signal?: AbortSignal) => {
     if (!targetMonth) return;
     try {
       setErrorMsg(null);
       const [histRes, empRes] = await Promise.all([
         fetch(`/api/payroll-history?month=${encodeURIComponent(targetMonth)}`, {
           cache: "no-store",
+          signal,
         }),
-        fetch("/api/employees?all=true", { cache: "no-store" }),
+        fetch("/api/employees?all=true", { cache: "no-store", signal }),
       ]);
 
       const histJson = await histRes.json();
@@ -68,9 +70,13 @@ export default function PayrollPage() {
       setHistory(histJson as PayrollHistoryResponse);
       setEmployees((empJson.employees ?? []) as Employee[]);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Đã xảy ra lỗi tải dữ liệu.");
+      if ((err as Error).name !== "AbortError") {
+        setErrorMsg(err instanceof Error ? err.message : "Đã xảy ra lỗi tải dữ liệu.");
+      }
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -79,7 +85,11 @@ export default function PayrollPage() {
       setSelectedMonth(getCurrentYearMonth());
       return;
     }
-    void fetchAll(selectedMonth);
+    const controller = new AbortController();
+    setLoading(true);
+    setCalcWarnings([]);
+    void fetchAll(selectedMonth, controller.signal);
+    return () => controller.abort();
   }, [fetchAll, selectedMonth]);
 
   const employeesById = useMemo(() => {
@@ -143,6 +153,9 @@ export default function PayrollPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Lỗi cập nhật bảng kê tháng.");
+      if (Array.isArray(json.warnings)) {
+        setCalcWarnings(json.warnings.map(String));
+      }
     }, successMessage);
   };
 
@@ -197,8 +210,30 @@ export default function PayrollPage() {
       </Stack>
 
       {errorMsg && (
-        <Alert severity="error" sx={{ mb: 2, borderRadius: 2.5 }}>
+        <Alert severity="error" sx={{ mb: 2, borderRadius: 2.5 }} onClose={() => setErrorMsg(null)}>
           {errorMsg}
+        </Alert>
+      )}
+
+      {calcWarnings.length > 0 && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2, borderRadius: 2.5 }}
+          onClose={() => setCalcWarnings([])}
+        >
+          <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+            Cảnh báo dữ liệu tính lương ({calcWarnings.length})
+          </Typography>
+          {calcWarnings.slice(0, 6).map((w, idx) => (
+            <Typography key={idx} variant="caption" sx={{ display: "block" }}>
+              • {w}
+            </Typography>
+          ))}
+          {calcWarnings.length > 6 && (
+            <Typography variant="caption" color="text.secondary">
+              ... và {calcWarnings.length - 6} cảnh báo khác.
+            </Typography>
+          )}
         </Alert>
       )}
 
